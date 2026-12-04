@@ -35,24 +35,20 @@
           </div>
         </div>
 
-        <div class="field" id="intensity-field">
-          <span class="label" id="intensity-label" data-i18n="intensity"></span>
-          <div class="pill-toggle" data-name="intensity" role="group" aria-labelledby="intensity-label">
-            <button type="button" data-value="easy" aria-pressed="true"><span class="icon" data-icon="easy"></span><span data-i18n="int_easy"></span></button>
-            <button type="button" data-value="intense" aria-pressed="false"><span class="icon" data-icon="intense"></span><span data-i18n="int_intense"></span></button>
-            <button type="button" data-value="racing" aria-pressed="false"><span class="icon" data-icon="racing"></span><span data-i18n="int_racing"></span></button>
+        <!-- R2 – how the effort is measured (options depend on the sport) -->
+        <div class="field" id="method-field">
+          <span class="label" id="method-label" data-i18n="method"></span>
+          <div class="pill-toggle" data-name="method" role="group" aria-labelledby="method-label">
+            <button type="button" data-value="pace" aria-pressed="true"><span class="icon" data-icon="clock"></span><span data-i18n="m_pace"></span></button>
+            <button type="button" data-value="power" aria-pressed="false"><span class="icon" data-icon="bolt"></span><span data-i18n="m_power"></span></button>
+            <button type="button" data-value="swim" aria-pressed="false"><span class="icon" data-icon="clock"></span><span data-i18n="m_swim"></span></button>
+            <button type="button" data-value="hr" aria-pressed="false"><span class="icon" data-icon="heart"></span><span data-i18n="m_hr"></span></button>
+            <button type="button" data-value="rpe" aria-pressed="false"><span class="icon" data-icon="intense"></span><span data-i18n="m_rpe"></span></button>
           </div>
         </div>
 
-        <div class="field" id="level-field">
-          <span class="label" id="level-label" data-i18n="level"></span>
-          <div class="pill-toggle" data-name="level" role="group" aria-labelledby="level-label">
-            <button type="button" data-value="beginner" aria-pressed="false" data-i18n="lvl_beginner"></button>
-            <button type="button" data-value="intermediate" aria-pressed="true" data-i18n="lvl_intermediate"></button>
-            <button type="button" data-value="experienced" aria-pressed="false" data-i18n="lvl_experienced"></button>
-            <button type="button" data-value="elite" aria-pressed="false" data-i18n="lvl_elite"></button>
-          </div>
-        </div>
+        <!-- F19 – triathlon segments (built by app.js) -->
+        <div class="tri" id="tri-panel" hidden></div>
 
         <div class="row">
           <div class="field span-2">
@@ -70,20 +66,73 @@
           </div>
         </div>
 
-        <div class="row" id="power-row" hidden>
-          <div class="field">
-            <label class="label" for="power" data-i18n="power"></label>
-            <input id="power" type="number" inputmode="numeric" min="30" max="600" step="5" aria-describedby="power-hint">
-          </div>
-          <p class="hint span-2 side-hint" id="power-hint" data-i18n="power_hint"></p>
-        </div>
-
-        <div class="row" id="distance-row">
+        <!-- Metric panels: only the one of the chosen method is shown -->
+        <div class="row metric" data-method="pace">
           <div class="field">
             <label class="label" for="distance" data-i18n="distance"></label>
-            <input id="distance" type="number" inputmode="decimal" min="1" max="300" step="0.1" aria-describedby="distance-hint">
+            <input id="distance" type="number" inputmode="decimal" min="1" max="400" step="0.1" value="15">
           </div>
-          <p class="hint span-2 side-hint" id="distance-hint" data-i18n="distance_hint"></p>
+          <div class="field">
+            <label class="label" for="dplus" data-i18n="dplus"></label>
+            <input id="dplus" type="number" inputmode="numeric" min="0" max="15000" step="10" placeholder="0">
+          </div>
+          <p class="hint side-hint" id="pace-hint"></p>
+          <p class="hint span-3" data-i18n="pace_help"></p>
+        </div>
+
+        <div class="row metric" data-method="power" hidden>
+          <div class="field">
+            <label class="label" for="power" data-i18n="power"></label>
+            <input id="power" type="number" inputmode="numeric" min="30" max="600" step="5" value="180">
+          </div>
+          <p class="hint span-2 side-hint" id="power-hint"></p>
+          <p class="hint span-3" data-i18n="power_help"></p>
+        </div>
+
+        <div class="row metric" data-method="swim" hidden>
+          <div class="field">
+            <label class="label" for="swimDist" data-i18n="swim_dist"></label>
+            <input id="swimDist" type="number" inputmode="numeric" min="100" max="30000" step="100" value="3000">
+          </div>
+          <div class="field span-2">
+            <label class="label" for="cssMin" data-i18n="css"></label>
+            <div class="duo">
+              <input id="cssMin" type="number" inputmode="numeric" min="0" max="5" step="1" value="1">
+              <span class="unit">min</span>
+              <input id="cssSec" type="number" inputmode="numeric" min="0" max="59" step="1" value="50" data-i18n-label="seconds_label">
+              <span class="unit">s</span>
+            </div>
+          </div>
+          <p class="hint span-3" id="swim-hint"></p>
+          <p class="hint span-3" data-i18n="css_help"></p>
+        </div>
+
+        <div class="row metric" data-method="hr" hidden>
+          <div class="field">
+            <label class="label" for="hr" data-i18n="hr_avg"></label>
+            <input id="hr" type="number" inputmode="numeric" min="60" max="220" step="1" value="145">
+          </div>
+          <div class="field">
+            <label class="label" for="hrMax" data-i18n="hr_max"></label>
+            <input id="hrMax" type="number" inputmode="numeric" min="100" max="230" step="1">
+          </div>
+          <div class="field">
+            <label class="label" for="hrRest" data-i18n="hr_rest"></label>
+            <input id="hrRest" type="number" inputmode="numeric" min="30" max="100" step="1">
+          </div>
+          <p class="hint span-3" id="hr-hint"></p>
+        </div>
+
+        <div class="field metric" data-method="rpe" hidden>
+          <span class="label" id="rpe-label" data-i18n="rpe"></span>
+          <div class="pill-toggle rpe" data-name="rpe" role="group" aria-labelledby="rpe-label">
+            <button type="button" data-value="rpe1" aria-pressed="false" data-i18n="rpe1"></button>
+            <button type="button" data-value="rpe2" aria-pressed="true" data-i18n="rpe2"></button>
+            <button type="button" data-value="rpe3" aria-pressed="false" data-i18n="rpe3"></button>
+            <button type="button" data-value="rpe4" aria-pressed="false" data-i18n="rpe4"></button>
+            <button type="button" data-value="rpe5" aria-pressed="false" data-i18n="rpe5_short"></button>
+          </div>
+          <p class="hint" id="rpe-hint"></p>
         </div>
 
         <div class="row">
@@ -105,8 +154,7 @@
         <div class="field">
           <span class="label" id="sex-label" data-i18n="sex"></span>
           <div class="pill-toggle" data-name="sex" role="group" aria-labelledby="sex-label">
-            <button type="button" data-value="none" aria-pressed="true" data-i18n="sex_none"></button>
-            <button type="button" data-value="male" aria-pressed="false" data-i18n="sex_male"></button>
+            <button type="button" data-value="male" aria-pressed="true" data-i18n="sex_male"></button>
             <button type="button" data-value="female" aria-pressed="false" data-i18n="sex_female"></button>
           </div>
         </div>
@@ -129,7 +177,51 @@
           </div>
         </div>
 
+        <!-- F22 – personal sweat test (optional) -->
+        <details class="extra" id="sweat-box">
+          <summary><span class="icon" data-icon="drop"></span><span data-i18n="sweat_title"></span><span class="icon chev" data-icon="chevron"></span></summary>
+          <p class="hint" data-i18n="sweat_help"></p>
+          <div class="row">
+            <div class="field">
+              <label class="label" for="sweatBefore" data-i18n="sweat_before"></label>
+              <input id="sweatBefore" type="number" inputmode="decimal" min="30" max="200" step="0.1">
+            </div>
+            <div class="field">
+              <label class="label" for="sweatAfter" data-i18n="sweat_after"></label>
+              <input id="sweatAfter" type="number" inputmode="decimal" min="30" max="200" step="0.1">
+            </div>
+            <div class="field">
+              <label class="label" for="sweatDrank" data-i18n="sweat_drank"></label>
+              <input id="sweatDrank" type="number" inputmode="numeric" min="0" max="5000" step="50" placeholder="0">
+            </div>
+            <div class="field">
+              <label class="label" for="sweatMin" data-i18n="sweat_min"></label>
+              <input id="sweatMin" type="number" inputmode="numeric" min="20" max="300" step="5">
+            </div>
+            <div class="field">
+              <label class="label" for="sweatTemp" data-i18n="sweat_temp"></label>
+              <input id="sweatTemp" type="number" inputmode="decimal" min="-20" max="50" step="1">
+            </div>
+            <div class="field sweat-clear">
+              <button type="button" class="link" id="sweat-clear"><span class="icon" data-icon="reset"></span><span data-i18n="sweat_clear"></span></button>
+            </div>
+            <p class="hint span-3" id="sweat-hint" aria-live="polite"></p>
+          </div>
+        </details>
+
         <button type="submit" class="big-button full"><span class="icon" data-icon="calc"></span><span data-i18n="calculate"></span></button>
+
+        <!-- F22 – saved race plans (this browser only) -->
+        <details class="extra" id="plans-box">
+          <summary><span class="icon" data-icon="folder"></span><span id="plans-title"></span><span class="icon chev" data-icon="chevron"></span></summary>
+          <div class="plan-save">
+            <input id="plan-name" type="text" maxlength="60" data-i18n-label="plans_name" autocomplete="off">
+            <button type="button" class="small-button" id="plan-save"><span class="icon" data-icon="save"></span><span data-i18n="plans_save"></span></button>
+          </div>
+          <p class="hint" id="plans-hint" aria-live="polite"></p>
+          <ul class="plans-list" id="plans-list"></ul>
+        </details>
+
         <p class="reset-row"><button type="button" class="link" id="reset-all"><span class="icon" data-icon="reset"></span><span data-i18n="reset_all"></span></button></p>
       </form>
     </div>
@@ -149,6 +241,29 @@
     <div class="results" id="results" hidden>
       <section class="card summary" id="summary" aria-live="polite"></section>
       <section class="card plan" id="plan"></section>
+
+      <!-- F21 – products and feeding schedule -->
+      <section class="card fuel" id="fuel">
+        <div class="card-head">
+          <h2><span class="icon" data-icon="gel"></span><span data-i18n="fuel_title"></span></h2>
+        </div>
+        <p class="sub" data-i18n="fuel_intro"></p>
+        <div class="products">
+          <div class="product">
+            <label class="check"><input type="checkbox" id="use-gel" checked><span data-i18n="p_gel"></span></label>
+            <span class="grams"><input id="p-gel" type="number" inputmode="numeric" min="5" max="120" step="1" value="25" data-i18n-label="p_gel_g"><span class="unit" data-i18n="p_per_unit"></span></span>
+          </div>
+          <div class="product">
+            <label class="check"><input type="checkbox" id="use-bar" checked><span data-i18n="p_bar"></span></label>
+            <span class="grams"><input id="p-bar" type="number" inputmode="numeric" min="5" max="120" step="1" value="25" data-i18n-label="p_bar_g"><span class="unit" data-i18n="p_per_unit"></span></span>
+          </div>
+          <div class="product">
+            <label class="check"><input type="checkbox" id="use-drink" checked><span data-i18n="p_drink"></span></label>
+            <span class="grams"><input id="p-drink" type="number" inputmode="numeric" min="5" max="120" step="1" value="30" data-i18n-label="p_drink_g"><span class="unit" data-i18n="p_per_bottle"></span></span>
+          </div>
+        </div>
+        <div id="fuel-out"></div>
+      </section>
 
       <!-- F11 chart + F13 what-if + timeline table -->
       <section class="card" id="timeline">
@@ -184,6 +299,16 @@
           <div class="slider-head"><label class="label" for="hyp-runCost" data-i18n="hyp_run"></label><output id="hyp-runCost-out" for="hyp-runCost"></output></div>
           <input type="range" id="hyp-runCost" data-hyp="runCost" aria-describedby="hyp-run-hint">
           <p class="hint" id="hyp-run-hint" data-i18n="hyp_run_hint"></p>
+        </div>
+        <div class="slider" id="hyp-terrain-box">
+          <div class="slider-head"><label class="label" for="hyp-terrain" data-i18n="hyp_terrain"></label><output id="hyp-terrain-out" for="hyp-terrain"></output></div>
+          <input type="range" id="hyp-terrain" data-hyp="terrain" aria-describedby="hyp-terrain-hint">
+          <p class="hint" id="hyp-terrain-hint" data-i18n="hyp_terrain_hint"></p>
+        </div>
+        <div class="slider" id="hyp-cssFraction-box">
+          <div class="slider-head"><label class="label" for="hyp-cssFraction" data-i18n="hyp_css"></label><output id="hyp-cssFraction-out" for="hyp-cssFraction"></output></div>
+          <input type="range" id="hyp-cssFraction" data-hyp="cssFraction" aria-describedby="hyp-css-hint">
+          <p class="hint" id="hyp-css-hint" data-i18n="hyp_css_hint"></p>
         </div>
         <div class="slider" id="hyp-bikeCost-box">
           <div class="slider-head"><label class="label" for="hyp-bikeCost" data-i18n="hyp_bike"></label><output id="hyp-bikeCost-out" for="hyp-bikeCost"></output></div>

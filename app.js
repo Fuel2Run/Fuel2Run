@@ -1,7 +1,7 @@
-'use strict';
+﻿'use strict';
 
 /* =====================================================================
-   FUEL2RUN — Version 2
+   FUEL2RUN — Version 3
    ---------------------------------------------------------------------
    1. RULES       Reference values (PRD "Energy Spending Calculator rules")
    2. TEXT        All French / English texts
@@ -18,42 +18,87 @@ const RULES = {
   // R1 – VO2max (ml/kg/min): the user's value, or an estimate from age; then × sport factor
   vo2max: {
     refValue: 50, refAge: 35, perYear: 0.35,
-    sportFactor: { running: 1.00, trail: 1.00, cycling: 0.93, swimming: 0.85, triathlon: 0.95 },
+    sportFactor: { running: 1.00, trail: 1.00, cycling: 0.93, swimming: 0.85 },
   },
 
-  // R2 – Share of VO2max held. Best information first:
-  //  (a) running distance given → pace → O2 cost (ACSM) → % of VO2max
-  //  (b) otherwise level → endurance index E (Péronnet):
-  //      racing = 1 − E × ln(minutes ÷ 7) ÷ 100, then × intensity factor
-  //  Coherence check: a pace above what E = ceilingIndex allows triggers an alert.
+  // R2 – Share of VO2max held, from the effort metric chosen for the sport:
+  //  pace (running, trail) · power (cycling) · swim (pace + CSS) · hr (heart rate, all sports)
+  //  · rpe (perceived effort, all sports: × race share from the endurance index E, Péronnet)
+  methods: {
+    running: ['pace', 'hr', 'rpe'],
+    trail: ['pace', 'hr', 'rpe'],
+    cycling: ['power', 'hr', 'rpe'],
+    swimming: ['swim', 'hr', 'rpe'],
+  },
+
+  // F19 – Triathlon: swim → T1 → bike → T2 → run. Each segment has its own time and effort
+  //       measure (and the sport factor of R1). Transitions at an easy effort. Eating only on bike + run.
+  triathlon: {
+    order: ['swim', 't1', 'bike', 't2', 'run'],
+    sport: { swim: 'swimming', bike: 'cycling', run: 'running' },
+    canEat: { swim: false, t1: false, bike: true, t2: false, run: true },
+    transitionFraction: 0.50,
+    minSegmentMinutes: 5,
+  },
+
+  // F21 – Products: grams of carbs per unit (defaults, editable). Drink = per 500 ml bottle.
+  products: { gel: 25, bar: 25, drink: 30 },
+  //       Feeding schedule: checked every 5 min; not before 20 min, not in the last 10 min;
+  //       bars (cycling, trail) until 75 % of the race, then gels.
+  schedule: { checkMinutes: 5, firstMinutes: 20, stopBeforeEndMinutes: 10, barsUntilShare: 0.75, bottleMl: 500 },
+
+  // F22 – Sweat test: sweat rate (L/h) = (weight before − after + drunk) ÷ hours.
+  //       Race sweat = rate + 30 ml/h per °C warmer than the test; drink 75 % of it.
+  sweat: { perDegree: 30, replaceShare: 0.75, warnLossShare: 0.02, maxRate: 4 },
+  savedPlansMax: 20,
+
+  // R2e – Péronnet endurance index: race share = 1 − E × ln(minutes ÷ 7) ÷ 100.
+  //       Used for perceived effort, and for the "too ambitious" check (E = ceilingIndex).
   pace: {
+    defaultE: 8,
     levels: { beginner: 10, intermediate: 8, experienced: 6, elite: 5 },
     ceilingIndex: 4,
     refMinutes: 7, min: 0.30, max: 0.95,
-    intensity: { easy: 0.70, intense: 0.88, racing: 1.00 },
     landmarksHours: [1, 3, 6, 12],
   },
+
+  // R2e – Perceived effort: share of the race pace for this duration
+  rpe: { rpe1: 0.55, rpe2: 0.70, rpe3: 0.80, rpe4: 0.90, rpe5: 1.00 },
 
   // R2a – O2 cost of running on flat ground (ACSM): ml/kg/min = cost × speed (m/min) + rest
   runningCost: { runMlPerKgPerMetre: 0.2, walkMlPerKgPerMetre: 0.1, restMl: 3.5, runFromMetresPerMin: 134, maxKmh: 25 },
 
-  // R2c – O2 cost of cycling (ACSM leg ergometry): ml/kg/min = cost × watts ÷ kg + base
+  // R2a – Climb: effort-km = km + D+ ÷ 100. Terrain factor on the O2 cost (technical trail).
+  climb: { metresPerKm: 100 },
+  terrain: { running: 1.00, trail: 1.05 },
+
+  // R2b – O2 cost of cycling (ACSM leg ergometry): ml/kg/min = cost × watts ÷ kg + base
   cyclingCost: { mlPerWatt: 10.8, baseMl: 7 },
 
-  // F14 – Sex (optional): VO2max estimate factor, carb-share offset (women burn more fat)
+  // R2c – Swimming: share of VO2max = share at CSS × (speed ÷ CSS speed)²
+  swim: { cssFraction: 0.85, exponent: 2 },
+
+  // R2d – Heart rate (Swain): % of VO2 reserve ≈ % of heart-rate reserve
+  hr: { maxBase: 208, maxPerYear: 0.7, restDefault: 60, swimOffset: 10, restMl: 3.5 },
+
+  // F14 – Sex (required, male by default): VO2max estimate factor (the age estimate is the male
+  //       reference; women ≈ −16 %), carb-share offset (women burn more fat)
   sex: {
-    vo2Factor: { none: 1.00, male: 1.05, female: 0.88 },
-    carbShareOffset: { none: 0, male: 0, female: -0.05 },
+    vo2Factor: { male: 1.00, female: 0.84 },
+    carbShareOffset: { male: 0, female: -0.05 },
   },
 
   // F17 / R12 – Uncertainty range around the central estimate
-  range: { carbSharePts: 0.10, fractionPtsLevel: 0.06, fractionPtsMeasured: 0.03 },
+  //   ± points of VO2max depend on how reliable the effort metric is
+  range: { carbSharePts: 0.10, fractionPts: { pace: 0.03, power: 0.03, hr: 0.05, swim: 0.06, rpe: 0.08 } },
 
   // F18 – Adjustable hypotheses: [min, max, step]
   hypotheses: {
     E: [3, 12, 0.5],
     runCost: [0.16, 0.24, 0.005],
+    terrain: [1.00, 1.20, 0.01],
     bikeCost: [9.5, 12, 0.1],
+    cssFraction: [0.75, 0.95, 0.01],
     carbOffset: [-0.15, 0.15, 0.01],
   },
 
@@ -94,9 +139,10 @@ const RULES = {
     loadingMinPerKg: 8, loadingMaxPerKg: 10, loadingDays: 2, loadingFromHours: 1.5,
   },
 
-  // R10 – Hydration
+  // R10 – Hydration. Effort band from the share of VO2max: < 60 % easy, 60–75 % intense, > 75 % racing
   hydration: {
     base: { easy: 400, intense: 550, racing: 700 },
+    intenseFrom: 0.60, racingFrom: 0.75,
     refWeight: 70, perDegree: 30, warmAbove: 20, min: 300, max: 1000, thirstUnderHours: 1,
   },
 
@@ -114,7 +160,13 @@ const RULES = {
   // Allowed input ranges
   limits: {
     hours: [0, 48], minutes: [0, 59], temp: [-20, 50],
-    weight: [30, 200], age: [10, 100], planned: [0, 150], vo2max: [25, 90], distance: [1, 300], power: [30, 600],
+    weight: [30, 200], age: [10, 100], planned: [0, 150], vo2max: [25, 90],
+    distance: [1, 400], dplus: [0, 15000], power: [30, 600],
+    swimDist: [100, 30000], cssMin: [0, 5], cssSec: [0, 59],
+    hr: [60, 220], hrMax: [100, 230], hrRest: [30, 100],
+    segHours: [0, 24], segMinutes: [0, 59], transition: [0, 60],
+    sweatWeight: [30, 200], sweatDrank: [0, 5000], sweatMin: [20, 300],
+    productGrams: [5, 120],
   },
   minDurationMinutes: 10,
 };
@@ -130,20 +182,46 @@ const TEXT = {
     sport: 'Sport',
     sport_running: 'Course', sport_trail: 'Trail', sport_cycling: 'Vélo',
     sport_swimming: 'Natation', sport_triathlon: 'Triathlon',
-    intensity: 'Intensité',
     int_easy: 'Facile', int_intense: 'Intense', int_racing: 'Compétition',
-    duration: 'Durée', minutes_label: 'Minutes',
+    duration: 'Chrono visé', minutes_label: 'Minutes', seconds_label: 'Secondes',
     temp: 'Temp. (°C)', weight: 'Poids (kg)', age: 'Âge (ans)',
     loading: 'Recharge avant', no: 'Non', yes: 'Oui',
-    level: 'Niveau',
     lvl_beginner: 'Débutant', lvl_intermediate: 'Intermédiaire', lvl_experienced: 'Confirmé', lvl_elite: 'Élite',
-    distance: 'Distance (km)',
-    distance_hint: 'Optionnel. Avec ta distance, l’app calcule ton allure réelle : elle remplace l’intensité et le niveau.',
+
+    // Effort metric (R2)
+    method: 'Mesure de l’effort',
+    m_pace: 'Allure', m_power: 'Puissance', m_swim: 'Allure + CSS', m_hr: 'Fréq. cardiaque', m_rpe: 'Ressenti',
+    distance: 'Distance (km)', dplus: 'D+ (m)',
+    pace_help: 'Avec ton chrono visé ci-dessus, la distance donne ton allure. D+ optionnel : 100 m de montée comptent comme 1 km de plus (km-effort).',
+    pace_live: (v) => `${v.pace}/km${v.extra}`,
+    pace_live_effort: (v) => ` · ${v.kmE} km-effort`,
+    power_help: 'Ta puissance moyenne prévue (capteur ou home-trainer). Avec ton poids et ta VO2max, elle suffit à estimer ton effort.',
+    power_live: (v) => `${v.wkg} W/kg`,
+    swim_dist: 'Distance (m)', css: 'Allure CSS (/100 m)',
+    css_help: 'CSS = vitesse critique : nage un 400 m et un 200 m à fond ; CSS (/100 m) = (temps du 400 − temps du 200) ÷ 2.',
+    swim_live: (v) => `Allure prévue : ${v.pace}/100 m, soit ${v.pct} de ta vitesse CSS.`,
+    hr_avg: 'FC moyenne (bpm)', hr_max: 'FC max (option)', hr_rest: 'FC repos (option)',
+    hr_live: (v) => `Vides = FC max estimée ${v.max} bpm${v.swim}, FC de repos ${v.rest} bpm. Ta FC prévue = ${v.pct} de ta réserve cardiaque.`,
+    hr_swim: ' (−10 dans l’eau)',
+    rpe: 'Effort ressenti',
+    rpe1: 'Très facile', rpe2: 'Facile', rpe3: 'Modéré', rpe4: 'Soutenu', rpe5: 'Compétition', rpe5_short: 'Compét.',
+    rpe_hint: (v) => `Sans mesure : ${v.k} de ton allure de compétition sur cette durée (${v.race} de VO2max) = ${v.frac}. Ton niveau se règle avec l’indice E dans « Hypothèses du modèle ».`,
+
     err_speed: (v) => `Allure impossible : ${v.kmh} km/h (max ${v.max} km/h). Vérifie la distance ou la durée.`,
-    sum_pace: (v) => `${v.km} km (${v.pace}/km)`,
-    adv_too_fast: (v) => `Allure très ambitieuse : elle demande ${v.pct} de ta VO2max pendant ${v.dur}, au-delà du niveau élite (${v.ceiling} au maximum). Vérifie ta distance, ou ta VO2max est peut-être sous-estimée.`,
-    adv_pace: (v) => `Ton allure de ${v.pace}/km représente ${v.pct} de ta VO2max, soit un indice d’endurance E ≈ ${v.E} (Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5).`,
-    vo2max: 'VO2max (option)',
+    err_hr: (v) => `Vérifie ta fréquence cardiaque : elle doit être au-dessus de ta FC de repos (${v.rest}) et au plus ta FC max (${v.max}).`,
+    sum_pace: (v) => `${v.km} km${v.dplus} (${v.pace}/km)`,
+    sum_dplus: (v) => ` · D+ ${v.m} m`,
+    sum_swim: (v) => `${v.m} m (${v.pace}/100 m, CSS ${v.css})`,
+    sum_hr: (v) => `FC ${v.hr} bpm (${v.pct} de réserve)`,
+    sum_rpe: (v) => `Ressenti : ${v.level}`,
+    adv_too_fast: (v) => `Effort très ambitieux : il demande ${v.pct} de ta VO2max pendant ${v.dur}, au-delà du niveau élite (${v.ceiling} au maximum). Vérifie tes valeurs, ou ta VO2max est peut-être sous-estimée.`,
+    adv_effort: (v) => `${v.what} représente ${v.pct} de ta VO2max, soit un indice d’endurance E ≈ ${v.E} (Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5).`,
+    what_pace: (v) => `Ton allure de ${v.pace}/km`,
+    what_pace_climb: (v) => `Ton allure de ${v.pace}/km (${v.paceE}/km-effort avec le D+)`,
+    what_power: (v) => `Ta puissance de ${v.w} W (${v.wkg} W/kg)`,
+    what_swim: (v) => `Ton allure de ${v.pace}/100 m`,
+    what_hr: (v) => `Ta FC de ${v.hr} bpm`,
+    vo2max: 'VO2max',
     vo2_hint: (v) => `VO2max de course de ta montre, en ml/kg/min. Vide = estimée selon ${v.basis} : ${v.est}.`,
     basis_age: 'ton âge', basis_age_sex: 'ton âge et ton sexe',
     planned: 'Glucides prévus pendant l’effort (g/h)',
@@ -151,12 +229,12 @@ const TEXT = {
     use_rec: 'Utiliser',
     calculate: 'Calculer',
     welcome_title: 'Prêt à faire le plein ?',
-    welcome_text: 'Quelle stratégie d’alimentation et d’hydratation pour ta course ou ta séance ? Choisis ton sport, ta durée et ton intensité : Fuel2Run estime ta dépense, tes réserves de glucides et ton plan de ravitaillement.',
+    welcome_text: 'Quelle stratégie d’alimentation et d’hydratation pour ta course ou ta séance ? Choisis ton sport, ta durée et une mesure de ton effort (allure, puissance, FC ou ressenti) : Fuel2Run estime ta dépense, tes réserves de glucides et ton plan de ravitaillement.',
     welcome_button: 'Calculer ma stratégie',
     footer: 'Estimations, pas un avis médical.',
 
     err_range: (v) => `Vérifie « ${v.field} » : entre ${v.min} et ${v.max}.`,
-    err_duration: (v) => `La durée doit être d’au moins ${v.min} minutes.`,
+    err_duration: (v) => `Le chrono visé doit être d’au moins ${v.min} minutes.`,
 
     sum_title: 'Ta dépense d’énergie',
     sum_kcal: 'kcal au total',
@@ -201,17 +279,32 @@ const TEXT = {
 
     how_title: 'Comment est-ce calculé ?',
     how_intro: 'Chaque chiffre vient des règles ci-dessous, appliquées à tes valeurs. Ce sont des estimations.',
-    r1: 'VO2max', r2: 'Allure tenable (% de VO2max)', r3: 'Facteur météo',
+    r1: 'VO2max', r2: 'Effort tenu (% de VO2max)', r3: 'Facteur météo',
     r4: 'Dépense d’énergie', r5: 'Part des glucides', r6: 'Réserves au départ',
     r7: 'Apport recommandé', r8: 'Évolution', r9: 'Alertes', r10: 'Hydratation',
     r1_est: (v) => `${v.ref} − ${v.per} × (${v.age} − ${v.refAge}) = ${v.base} ml/kg/min (estimée selon l’âge)`,
     r1_user: (v) => `${v.base} ml/kg/min (ta valeur)`,
     r1_sport: (v) => ` → × ${v.f} (${v.sport}) = <b>${v.value} ml/kg/min</b>`,
     r1_ref: (v) => `Facteur sport : ${v.list}.`,
-    r2_formula: (v) => `Compétition sur ${v.dur} : 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.int}) = <b>${v.frac} de VO2max</b>`,
-    r2_ref: (v) => `${v.ints} de l’allure compétition. Niveau ${v.level} : indice d’endurance E = ${v.E} (${v.levels}). Repères en compétition à ce niveau : ${v.marks}.`,
-    r2_pace_formula: (v) => `Allure réelle : ${v.km} km en ${v.dur} = ${v.speed} m/min (${v.pace}/km) → O₂ = ${v.cost} × ${v.speed} + ${v.rest} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
-    r2_pace_ref: (v) => `Coût de la course à plat (ACSM) : ${v.run} ml/kg par mètre (marche sous ${v.kmh} km/h : ${v.walk}) + ${v.rest} de repos. Ton indice d’endurance équivalent : E ≈ ${v.E}. Contrôle : au-delà de E = ${v.ceilingE} (${v.ceiling} sur cette durée), l’allure est jugée trop ambitieuse. Repères : ${v.levels}.`,
+    r2_pace_formula: (v) => `${v.km} km${v.climb} en ${v.dur} = ${v.speed} m/min à plat (${v.pace}/km-effort) → O₂ = ${v.cost} × ${v.speed} + ${v.rest}${v.terrain} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
+    r2_climb: (v) => ` + ${v.dplus} m D+ ÷ ${v.per} = ${v.kmE} km-effort`,
+    r2_terrain: (v) => ` puis × ${v.t} (terrain)`,
+    r2_pace_ref: (v) => `Coût de la course à plat (ACSM) : ${v.run} ml/kg par mètre (marche sous ${v.kmh} km/h : ${v.walk}) + ${v.rest} de repos. Montée : ${v.per} m de D+ = 1 km-effort. Terrain : route × ${v.road}, trail × ${v.trail}.`,
+    r2_power_formula: (v) => `Puissance : ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
+    r2_power_ref: (v) => `Coût du pédalage (ACSM) : ${v.cost} ml/kg/min par W/kg + ${v.base}. La puissance mesure directement le travail : avec ton poids et ta VO2max, elle suffit.`,
+    r2_swim_formula: (v) => `Allure ${v.pace}/100 m, CSS ${v.css}/100 m → vitesse = ${v.ratio} de la CSS → ${v.cssF} × ${v.ratio}² = <b>${v.frac} de VO2max</b>`,
+    r2_swim_ref: (v) => `Hypothèse : nager à la CSS ≈ ${v.cssF} de VO2max, et la dépense monte avec le carré de la vitesse. La vitesse seule ne suffit pas en natation (la technique change tout) : c’est l’allure rapportée à ta CSS qui compte.`,
+    r2_hr_formula: (v) => `Réserve cardiaque : (${v.hr} − ${v.rest}) ÷ (${v.max} − ${v.rest}) = ${v.res} → ${v.restShare} + ${v.res} × (1 − ${v.restShare}) = <b>${v.frac} de VO2max</b>`,
+    r2_hr_ref: (v) => `% de réserve cardiaque ≈ % de réserve de VO2 (Swain). FC max : ${v.maxSrc}. FC de repos : ${v.restSrc}. Repos ${v.restMl} ml/kg/min ÷ VO2max = ${v.restShare}. La FC dérive vers le haut sur les efforts longs et à la chaleur : le résultat peut être un peu surestimé.`,
+    hr_max_est: (v) => `estimée ${v.a} − ${v.b} × ${v.age} ans${v.swim} = ${v.max} bpm (Tanaka)`,
+    hr_max_swim: ' − 10 (dans l’eau)',
+    hr_rest_def: (v) => `${v.rest} bpm par défaut`,
+    hr_user: (v) => `${v.v} bpm (ta valeur)`,
+    r2_rpe_formula: (v) => `Compétition sur ${v.dur} : 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.level}) = <b>${v.frac} de VO2max</b>`,
+    r2_rpe_ref: (v) => `Ressenti : ${v.list} de l’allure de compétition. Indice d’endurance E = ${v.E}${v.adj} (${v.levels}). Repères en compétition avec cet E : ${v.marks}.`,
+    r2_check: (v) => ` Ton indice d’endurance équivalent : E ≈ ${v.E}. Contrôle : au-delà de E = ${v.ceilingE} (${v.ceiling} sur cette durée), l’effort est jugé trop ambitieux.`,
+    r10_ref: (v) => `Base selon l’effort : Facile (< ${v.i} de VO2max) ${v.easy} · Intense (${v.i}–${v.r}) ${v.intense} · Compétition (> ${v.r}) ${v.racing} ml/h pour ${v.ref} kg, +${v.deg} ml/h par °C au-dessus de ${v.above} °C, entre ${v.min} et ${v.max} ml/h.`,
+    r12_ref: (v) => `± points de VO2max selon la fiabilité de la mesure : ${v.list} ; ± ${v.c} points de part des glucides (variabilité individuelle : entraînement, alimentation, sexe).`,
     r4_pace_formula: (v) => `Oxygène : ${v.runVo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} = ${v.first} kcal/h au début → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_formula: (v) => `Oxygène : ${v.frac} × ${v.vo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} = ${v.first} kcal/h au début → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_ref: (v) => `1 litre d’oxygène libère ${v.fat} kcal avec les graisses, ${v.carb} kcal avec les glucides.`,
@@ -226,13 +319,11 @@ const TEXT = {
     r9_formula: (v) => `Stock final ÷ stock de départ = ${v.final} ÷ ${v.start} = ${v.pct} → ${v.status}.`,
     r9_need: (v) => `Apport pour finir à ${v.target} = (${v.carbTotal} − ${v.keep} × ${v.start}) ÷ ${v.hours} h = ${v.need} g/h (max ${v.max}).`,
     r9_ref: (v) => `≥ ${v.ok} : OK · ${v.tight}–${v.ok} : Juste · < ${v.tight} : Trop bas.`,
-    r10_ref: (v) => `Base : Facile ${v.easy} · Intense ${v.intense} · Compétition ${v.racing} ml/h pour ${v.ref} kg, +${v.deg} ml/h par °C au-dessus de ${v.above} °C, entre ${v.min} et ${v.max} ml/h.`,
     min15: '15 min', hour1: '1 h',
 
     // ---- V2 ----
-    sex: 'Sexe (option)', sex_none: 'Non précisé', sex_male: 'Homme', sex_female: 'Femme',
+    sex: 'Sexe', sex_male: 'Homme', sex_female: 'Femme',
     power: 'Puissance (W)',
-    power_hint: 'Optionnel. Ta puissance moyenne prévue (capteur) : elle remplace l’intensité et le niveau.',
     reset_all: 'Effacer mes valeurs',
     sum_power: (v) => `${v.w} W (${v.wkg} W/kg)`,
     range_title: 'Fourchette d’oxydation des glucides',
@@ -256,13 +347,17 @@ const TEXT = {
     whatif_hint: 'Fais glisser : la courbe, le tableau et les alertes se mettent à jour (remplace tes glucides prévus).',
     adv_range: (v) => `Fourchette : selon ton profil, tu brûles entre ${v.lo} et ${v.hi} g/h de glucides. Stock à l’arrivée entre ${v.fHigh} et ${v.fLow} de ton stock de départ.`,
     adv_range_worst: (v) => `Si tu brûles plus de glucides que prévu (scénario haut), ton stock final tomberait à ${v.pct} (${v.status}). Garde un gel de secours.`,
-    adv_power: (v) => `Ta puissance de ${v.w} W (${v.wkg} W/kg) représente ${v.pct} de ta VO2max, soit un indice d’endurance E ≈ ${v.E} (Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5).`,
-    adv_too_strong: (v) => `Puissance très ambitieuse : elle demande ${v.pct} de ta VO2max pendant ${v.dur}, au-delà du niveau élite (${v.ceiling} au maximum). Vérifie ta puissance, ou ta VO2max est peut-être sous-estimée.`,
     hyp_title: 'Hypothèses du modèle',
     hyp_intro: 'Tu connais mieux ton profil ? Ajuste les hypothèses : tout se recalcule en direct.',
     hyp_reset: 'Réinitialiser les hypothèses',
     hyp_E: 'Indice d’endurance E',
-    hyp_E_hint: 'Fixe le % de VO2max tenu. Plus petit = plus endurant. Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5.',
+    hyp_E_hint: 'Sert à l’effort ressenti. Plus petit = plus endurant. Débutant 10 · Intermédiaire 8 (défaut) · Confirmé 6 · Élite 5.',
+    hyp_terrain: 'Facteur de terrain (trail)',
+    hyp_terrain_hint: '1,05 par défaut (sentiers). Monte vers 1,15–1,20 pour un terrain très technique (pierriers, boue, neige).',
+    hyp_terrain_out: (v) => `× ${v.t} → ${v.pct} de VO2max`,
+    hyp_css: 'Effort à la CSS (% de VO2max)',
+    hyp_css_hint: '85 % par défaut. Plus bas si ta nage est très économique, plus haut si tu débutes.',
+    hyp_css_out: (v) => `${v.c} → ${v.pct} de VO2max`,
     hyp_E_out: (v) => `E = ${v.E} → ${v.pct} de VO2max`,
     hyp_run: 'Coût de la course (ml O₂/kg/m)',
     hyp_run_hint: 'Économie de course : 0,20 en moyenne. Plus bas = foulée plus économique.',
@@ -276,9 +371,84 @@ const TEXT = {
     hyp_result: (v) => `Résultat : <b>${v.gph} g/h</b> de glucides (${v.lo}–${v.hi}) · stock à l’arrivée <b>${v.pct}</b>`,
     r1_sex: (v) => ` × ${v.f} (${v.sex}) = ${v.base} ml/kg/min`,
     r1_sex_ref: (v) => ` Sexe (estimation seulement) : ${v.list}.`,
-    r2_power_formula: (v) => `Puissance : ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
-    r2_power_ref: (v) => `Coût du pédalage (ACSM) : ${v.cost} ml/kg/min par W/kg + ${v.base}. Ton indice d’endurance équivalent : E ≈ ${v.E}. Contrôle : au-delà de E = ${v.ceilingE} (${v.ceiling} sur cette durée), la puissance est jugée trop ambitieuse. Repères : ${v.levels}.`,
-    r2_adjusted: (v) => ` Hypothèse ajustée : E = ${v.E} (au lieu de ${v.def}).`,
+
+    // V3 – F19 triathlon by segment
+    m_swim_short: 'Allure',
+    seg_swim: 'Natation', seg_bike: 'Vélo', seg_run: 'Course', seg_t1: 'T1', seg_t2: 'T2',
+    seg_swim_short: 'Nat.', seg_bike_short: 'Vélo', seg_run_short: 'Cap',
+    seg_time: 'Temps',
+    tri_help: 'Ton temps et ta mesure d’effort pour chaque segment. Le chrono visé se calcule tout seul.',
+    tri_t1: 'T1 (min)', tri_t2: 'T2 (min)',
+    tri_trans_help: 'Transitions : effort facile (50 % de VO2max), on ne mange pas.',
+    tri_total: (v) => `Total : ${v.dur} = ${v.parts} + ${v.trans} min de transitions.`,
+    tri_hr_live: (v) => `Soit ${v.pct} de ta réserve cardiaque (FC max ${v.max} bpm si vide).`,
+    tri_rpe_live: (v) => `${v.k} de ton allure de compétition sur la durée totale (${v.race} de VO2max) = ${v.frac}.`,
+    tri_trans_effort: 'Transition, effort facile',
+    err_seg_duration: (v) => `${v.seg} : au moins ${v.min} minutes.`,
+    sum_fraction_avg: (v) => `${v.pct} de VO2max en moyenne`,
+    seg_title: 'Par segment', seg_th_time: 'Temps', seg_th_vo2: '% VO2max', seg_th_carbs: 'Glucides g/h',
+    seg_note: (v) => `Tu manges et bois seulement sur le vélo et la course (${v.eat}).`,
+    plan_eat_tri: (v) => `Manger ${v.gph} g de glucides par heure sur le vélo et la course (${v.eat}), soit ${v.total} g au total.`,
+    plan_drink_tri: (v) => `Boire environ ${v.ml} ml par heure sur le vélo et la course, soit ${v.total} L au total.`,
+    tl_sub_tri: 'Une ligne par segment ; pas d’apport en natation ni en transition.',
+    adv_too_fast_seg: (v) => `${v.seg} très ambitieux : ${v.pct} de ta VO2max sur un triathlon de ${v.dur}, au-delà du niveau élite (${v.ceiling} au maximum). Vérifie tes valeurs.`,
+    adv_tri_eat: (v) => `Pas de ravitaillement en natation : commence à boire et manger 10–15 min après le début du vélo (${v.start}), puis régulièrement sur le vélo et la course (${v.eat}).`,
+    r1_tri: (v) => ` → par segment : ${v.list} ml/kg/min`,
+    r2_tri_trans: (v) => `<b>T1, T2</b> : effort facile, ${v.f} de VO2max.`,
+    r2_tri_ref: 'Triathlon : la durée de référence (indice E, effort ressenti, vérification) est le temps total de la course ; chaque segment utilise le facteur sport de son sport (R1).',
+    r4_tri: (v) => `Oxygène par phase (× ${v.kg} kg × 60 ÷ 1000) : ${v.list} → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
+    r8_tri: 'Triathlon : l’apport ne compte que sur le vélo et la course.',
+    r10_tri: 'vélo + course',
+
+    // V3 – F21 products and feeding schedule
+    fuel_title: 'Tes produits et ton timing',
+    fuel_intro: 'Coche ce que tu utilises et ajuste les glucides par unité (voir l’emballage).',
+    p_gel: 'Gels', p_bar: 'Barres', p_drink: 'Boisson d’effort',
+    p_gel_one: 'Gel', p_bar_one: 'Barre',
+    p_per_unit: 'g / unité', p_per_bottle: 'g / 500 ml',
+    p_gel_g: 'Glucides par gel (g)', p_bar_g: 'Glucides par barre (g)', p_drink_g: 'Glucides par bidon de 500 ml (g)',
+    fuel_none: 'Pas d’apport en glucides prévu : rien à emporter, bois selon ton plan.',
+    fuel_drink_mix: (v) => `Boisson d’effort (${v.g} g pour ${v.ml} ml) : elle apporte ${v.gph} g/h.`,
+    fuel_drink_water: 'Boisson : de l’eau (sans glucides).',
+    fuel_rhythm: (v) => `Bois environ ${v.ml} ml toutes les 15 min, dès le début.`,
+    fuel_rhythm_tri: (v) => `Bois environ ${v.ml} ml toutes les 15 min sur le vélo et la course.`,
+    fuel_solids: (v) => `En gels et barres : ${v.gph} g/h, selon le tableau.`,
+    fuel_no_solid: (v) => `Il manque ${v.gph} g/h : coche des gels ou des barres.`,
+    fuel_drink_covers: 'La boisson couvre tout ton apport prévu : pas besoin de gel ni de barre.',
+    fuel_too_short: 'Effort trop court pour placer une prise : la boisson suffit.',
+    fuel_when: 'Quand manger',
+    fuel_th_time: 'Heure', fuel_th_what: 'Produit', fuel_th_carbs: 'Glucides', fuel_th_cum: 'Cumul*',
+    fuel_total: (v) => `* Cumul avec la boisson. Total : ${v.total} g (${v.solid} g en solide + ${v.drink} g en boisson) pour ${v.planned} g prévus. Rien dans les 10 dernières minutes.`,
+    fuel_carry: 'À emporter',
+    fuel_n_gels: (v) => `${v.n} gel${v.n > 1 ? 's' : ''}`,
+    fuel_n_bars: (v) => `${v.n} barre${v.n > 1 ? 's' : ''}`,
+    fuel_n_bottles_mix: (v) => `${v.n} bidon${v.n > 1 ? 's' : ''} de ${v.ml} ml de boisson d’effort`,
+    fuel_n_bottles: (v) => `${v.n} bidon${v.n > 1 ? 's' : ''} de ${v.ml} ml d’eau`,
+    fuel_carry_note: 'Ou à prendre aux ravitaillements. Garde 1 ou 2 produits de plus en réserve.',
+
+    // V3 – F22 sweat test and saved plans
+    sweat_title: 'Test de sudation (option)',
+    sweat_help: 'Pèse-toi nu et sec avant et après une sortie d’environ 1 h à allure de course, sans uriner entre les deux. Ton taux de sudation remplace alors l’estimation de l’hydratation.',
+    sweat_before: 'Poids avant (kg)', sweat_after: 'Poids après (kg)', sweat_drank: 'Eau bue (ml)',
+    sweat_min: 'Durée (min)', sweat_temp: 'Temp. du test (°C)', sweat_clear: 'Vider le test',
+    sweat_incomplete: 'Remplis poids avant, poids après, durée et température pour utiliser ton test.',
+    sweat_live: (v) => `Taux de sudation : ${v.rate} L/h · perte de poids ${v.loss} %${v.warn}. À ${v.temp} °C : environ ${v.atRace} ml/h de sueur → bois ${v.ml} ml/h.`,
+    sweat_warn: ' (plus de 2 % : bois davantage)',
+    err_sweat: 'Test de sudation incomplet : remplis poids avant, poids après, durée et température (eau bue : vide = 0), ou vide le test.',
+    err_sweat_rate: (v) => `Test de sudation à vérifier : ${v.rate} L/h de sueur (attendu entre 0 et ${v.max} L/h).`,
+    plan_drink_sweat: '(d’après ton test de sudation)',
+    adv_sweat_loss: (v) => `Pendant ton test, tu as perdu ${v.loss} % de ton poids : au-delà de 2 %, la performance baisse. Bois davantage pendant l’effort.`,
+    r10_sweat: (v) => `Test : (${v.before} − ${v.after} kg + ${v.drank} ml) ÷ ${v.min} min = ${v.rate} L/h → ${v.diff} °C × ${v.deg} ml/h → ${v.atRace} ml/h de sueur × ${v.share} = ${v.raw} → <b>${v.ml} ml/h</b>`,
+    r10_sweat_ref: (v) => `Taux de sudation = perte de poids + eau bue, par heure (1 kg ≈ 1 L). +${v.deg} ml/h par °C plus chaud que le test ; on boit ${v.share} de la sueur, entre 300 et 1000 ml/h.`,
+    plans_title: (v) => `Mes plans de course (${v.n})`,
+    plans_name: 'Nom du plan', plans_placeholder: 'Nom (ex. Marathon de Paris)',
+    plans_save: 'Enregistrer', plans_open: 'Ouvrir', plans_delete: 'Supprimer', plans_confirm: 'Confirmer ?',
+    plans_empty: 'Aucun plan enregistré. Enregistre tes valeurs actuelles pour les retrouver plus tard (dans ce navigateur).',
+    plans_saved: (v) => `Plan « ${v.name} » enregistré.`,
+    plans_updated: (v) => `Plan « ${v.name} » mis à jour.`,
+    plans_opened: (v) => `Plan « ${v.name} » ouvert.`,
+    plans_deleted: (v) => `Plan « ${v.name} » supprimé.`,
+    plans_error: 'Impossible d’enregistrer : le stockage est bloqué par le navigateur.',
     r5_offset: (v) => ` ${v.pts} points (${v.why})`,
     why_sex: 'femme', why_hyp: 'hypothèse',
     r5_sex_ref: (v) => ` Femmes : ${v.pts} points (plus de graisses brûlées à même intensité).`,
@@ -287,7 +457,6 @@ const TEXT = {
     r11_not: ' (pas nécessaire ici)',
     r11_ref: (v) => `Conseillé dès ${v.hours} h d’effort ou au-dessus de ${v.hot} °C : ${v.mgl} mg par litre bu en moyenne, à augmenter si ta sueur est très salée.`,
     r12_formula: (v) => `Bas : ${v.fLo} de VO2max, part des glucides − ${v.c} points → <b>${v.lo} g/h</b> · Central : ${v.fMid} → <b>${v.mid} g/h</b> · Haut : ${v.fHi}, + ${v.c} points → <b>${v.hi} g/h</b>`,
-    r12_ref: (v) => `± ${v.uLevel} points de VO2max quand l’effort vient du niveau, ± ${v.uMeasured} quand il vient de ta distance ou de ta puissance ; ± ${v.c} points de part des glucides (variabilité individuelle : entraînement, alimentation, sexe).`,
     sources: 'Sources : indice d’endurance de Péronnet & Thibault (1989) ; concept du « crossover » (Brooks & Mercier, 1994 ; van Loon, 2001) ; équivalents énergétiques de l’oxygène (Weir, 1949) ; équations ACSM de coût de la course et du pédalage ; différences hommes-femmes (Tarnopolsky, 2008) ; recommandations glucides en endurance (Burke 2011, Jeukendrup 2014) ; hydratation ACSM (Sawka, 2007) ; sodium (McCubbin, 2020). Valeurs arrondies et simplifiées.',
   },
 
@@ -297,20 +466,46 @@ const TEXT = {
     sport: 'Sport',
     sport_running: 'Running', sport_trail: 'Trail', sport_cycling: 'Cycling',
     sport_swimming: 'Swimming', sport_triathlon: 'Triathlon',
-    intensity: 'Intensity',
     int_easy: 'Easy', int_intense: 'Intense', int_racing: 'Racing',
-    duration: 'Duration', minutes_label: 'Minutes',
+    duration: 'Target time', minutes_label: 'Minutes', seconds_label: 'Seconds',
     temp: 'Temp. (°C)', weight: 'Weight (kg)', age: 'Age (years)',
     loading: 'Carb loading', no: 'No', yes: 'Yes',
-    level: 'Level',
     lvl_beginner: 'Beginner', lvl_intermediate: 'Intermediate', lvl_experienced: 'Experienced', lvl_elite: 'Elite',
-    distance: 'Distance (km)',
-    distance_hint: 'Optional. With your distance, the app works out your real pace: it replaces intensity and level.',
+
+    // Effort metric (R2)
+    method: 'Effort measured by',
+    m_pace: 'Pace', m_power: 'Power', m_swim: 'Pace + CSS', m_hr: 'Heart rate', m_rpe: 'Feel',
+    distance: 'Distance (km)', dplus: 'Climb D+ (m)',
+    pace_help: 'With your target time above, the distance gives your pace. Climb optional: every 100 m of climbing counts as 1 extra km (effort-km).',
+    pace_live: (v) => `${v.pace}/km${v.extra}`,
+    pace_live_effort: (v) => ` · ${v.kmE} effort-km`,
+    power_help: 'Your planned average power (power meter or smart trainer). With your weight and VO2max, it is enough to estimate your effort.',
+    power_live: (v) => `${v.wkg} W/kg`,
+    swim_dist: 'Distance (m)', css: 'CSS pace (/100 m)',
+    css_help: 'CSS = critical swim speed: swim a 400 m and a 200 m all out; CSS (/100 m) = (400 time − 200 time) ÷ 2.',
+    swim_live: (v) => `Planned pace: ${v.pace}/100 m, i.e. ${v.pct} of your CSS speed.`,
+    hr_avg: 'Average HR (bpm)', hr_max: 'Max HR (optional)', hr_rest: 'Resting HR (optional)',
+    hr_live: (v) => `Empty = estimated max HR ${v.max} bpm${v.swim}, resting HR ${v.rest} bpm. Your planned HR = ${v.pct} of your heart-rate reserve.`,
+    hr_swim: ' (−10 in the water)',
+    rpe: 'Perceived effort',
+    rpe1: 'Very easy', rpe2: 'Easy', rpe3: 'Moderate', rpe4: 'Hard', rpe5: 'Racing', rpe5_short: 'Racing',
+    rpe_hint: (v) => `No measurement: ${v.k} of your race pace over this duration (${v.race} of VO2max) = ${v.frac}. Set your level with the endurance index E in "Model hypotheses".`,
+
     err_speed: (v) => `Impossible pace: ${v.kmh} km/h (max ${v.max} km/h). Check the distance or the duration.`,
-    sum_pace: (v) => `${v.km} km (${v.pace}/km)`,
-    adv_too_fast: (v) => `Very ambitious pace: it needs ${v.pct} of your VO2max for ${v.dur}, beyond elite level (${v.ceiling} at most). Check your distance, or your VO2max may be underestimated.`,
-    adv_pace: (v) => `Your pace of ${v.pace}/km means ${v.pct} of your VO2max, an endurance index E ≈ ${v.E} (Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5).`,
-    vo2max: 'VO2max (optional)',
+    err_hr: (v) => `Check your heart rate: it must be above your resting HR (${v.rest}) and at most your max HR (${v.max}).`,
+    sum_pace: (v) => `${v.km} km${v.dplus} (${v.pace}/km)`,
+    sum_dplus: (v) => ` · D+ ${v.m} m`,
+    sum_swim: (v) => `${v.m} m (${v.pace}/100 m, CSS ${v.css})`,
+    sum_hr: (v) => `HR ${v.hr} bpm (${v.pct} of reserve)`,
+    sum_rpe: (v) => `Feel: ${v.level}`,
+    adv_too_fast: (v) => `Very ambitious effort: it needs ${v.pct} of your VO2max for ${v.dur}, beyond elite level (${v.ceiling} at most). Check your values, or your VO2max may be underestimated.`,
+    adv_effort: (v) => `${v.what} means ${v.pct} of your VO2max, an endurance index E ≈ ${v.E} (Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5).`,
+    what_pace: (v) => `Your pace of ${v.pace}/km`,
+    what_pace_climb: (v) => `Your pace of ${v.pace}/km (${v.paceE}/effort-km with the climb)`,
+    what_power: (v) => `Your power of ${v.w} W (${v.wkg} W/kg)`,
+    what_swim: (v) => `Your pace of ${v.pace}/100 m`,
+    what_hr: (v) => `Your HR of ${v.hr} bpm`,
+    vo2max: 'VO2max',
     vo2_hint: (v) => `Your running VO2max from your watch, in ml/kg/min. Empty = estimated from ${v.basis}: ${v.est}.`,
     basis_age: 'your age', basis_age_sex: 'your age and sex',
     planned: 'Planned carbs during the effort (g/h)',
@@ -318,12 +513,12 @@ const TEXT = {
     use_rec: 'Use',
     calculate: 'Calculate',
     welcome_title: 'Ready to fuel up?',
-    welcome_text: 'What fueling and hydration strategy for your race or session? Pick your sport, duration and intensity: Fuel2Run estimates your energy spending, your carb reserves and your fueling plan.',
+    welcome_text: 'What fueling and hydration strategy for your race or session? Pick your sport, duration and a measure of your effort (pace, power, heart rate or feel): Fuel2Run estimates your energy spending, your carb reserves and your fueling plan.',
     welcome_button: 'Calculate my strategy',
     footer: 'Estimates, not medical advice.',
 
     err_range: (v) => `Check “${v.field}”: between ${v.min} and ${v.max}.`,
-    err_duration: (v) => `Duration must be at least ${v.min} minutes.`,
+    err_duration: (v) => `Target time must be at least ${v.min} minutes.`,
 
     sum_title: 'Your energy spending',
     sum_kcal: 'kcal in total',
@@ -368,17 +563,32 @@ const TEXT = {
 
     how_title: 'How is this calculated?',
     how_intro: 'Every number comes from the rules below, applied to your values. These are estimates.',
-    r1: 'VO2max', r2: 'Sustainable pace (% of VO2max)', r3: 'Weather factor',
+    r1: 'VO2max', r2: 'Effort held (% of VO2max)', r3: 'Weather factor',
     r4: 'Energy spending', r5: 'Carb share', r6: 'Starting reserves',
     r7: 'Recommended intake', r8: 'Timeline', r9: 'Alerts', r10: 'Hydration',
     r1_est: (v) => `${v.ref} − ${v.per} × (${v.age} − ${v.refAge}) = ${v.base} ml/kg/min (estimated from age)`,
     r1_user: (v) => `${v.base} ml/kg/min (your value)`,
     r1_sport: (v) => ` → × ${v.f} (${v.sport}) = <b>${v.value} ml/kg/min</b>`,
     r1_ref: (v) => `Sport factor: ${v.list}.`,
-    r2_formula: (v) => `Race over ${v.dur}: 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.int}) = <b>${v.frac} of VO2max</b>`,
-    r2_ref: (v) => `${v.ints} of race pace. Level ${v.level}: endurance index E = ${v.E} (${v.levels}). Race landmarks at this level: ${v.marks}.`,
-    r2_pace_formula: (v) => `Real pace: ${v.km} km in ${v.dur} = ${v.speed} m/min (${v.pace}/km) → O₂ = ${v.cost} × ${v.speed} + ${v.rest} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
-    r2_pace_ref: (v) => `Flat running cost (ACSM): ${v.run} ml/kg per metre (walking under ${v.kmh} km/h: ${v.walk}) + ${v.rest} at rest. Your equivalent endurance index: E ≈ ${v.E}. Check: beyond E = ${v.ceilingE} (${v.ceiling} over this duration), the pace is flagged as too ambitious. Landmarks: ${v.levels}.`,
+    r2_pace_formula: (v) => `${v.km} km${v.climb} in ${v.dur} = ${v.speed} m/min on the flat (${v.pace}/effort-km) → O₂ = ${v.cost} × ${v.speed} + ${v.rest}${v.terrain} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
+    r2_climb: (v) => ` + ${v.dplus} m climb ÷ ${v.per} = ${v.kmE} effort-km`,
+    r2_terrain: (v) => ` then × ${v.t} (terrain)`,
+    r2_pace_ref: (v) => `Flat running cost (ACSM): ${v.run} ml/kg per metre (walking under ${v.kmh} km/h: ${v.walk}) + ${v.rest} at rest. Climb: ${v.per} m of D+ = 1 effort-km. Terrain: road × ${v.road}, trail × ${v.trail}.`,
+    r2_power_formula: (v) => `Power: ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
+    r2_power_ref: (v) => `Cycling cost (ACSM): ${v.cost} ml/kg/min per W/kg + ${v.base}. Power measures the work directly: with your weight and VO2max, it is enough.`,
+    r2_swim_formula: (v) => `Pace ${v.pace}/100 m, CSS ${v.css}/100 m → speed = ${v.ratio} of CSS → ${v.cssF} × ${v.ratio}² = <b>${v.frac} of VO2max</b>`,
+    r2_swim_ref: (v) => `Hypothesis: swimming at CSS ≈ ${v.cssF} of VO2max, and the cost rises with the square of speed. Speed alone is not enough in swimming (technique changes everything): what counts is pace relative to your CSS.`,
+    r2_hr_formula: (v) => `Heart-rate reserve: (${v.hr} − ${v.rest}) ÷ (${v.max} − ${v.rest}) = ${v.res} → ${v.restShare} + ${v.res} × (1 − ${v.restShare}) = <b>${v.frac} of VO2max</b>`,
+    r2_hr_ref: (v) => `% of heart-rate reserve ≈ % of VO2 reserve (Swain). Max HR: ${v.maxSrc}. Resting HR: ${v.restSrc}. Rest ${v.restMl} ml/kg/min ÷ VO2max = ${v.restShare}. Heart rate drifts up in long and hot efforts: the result may be slightly overestimated.`,
+    hr_max_est: (v) => `estimated ${v.a} − ${v.b} × ${v.age} y${v.swim} = ${v.max} bpm (Tanaka)`,
+    hr_max_swim: ' − 10 (in the water)',
+    hr_rest_def: (v) => `${v.rest} bpm by default`,
+    hr_user: (v) => `${v.v} bpm (your value)`,
+    r2_rpe_formula: (v) => `Race over ${v.dur}: 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.level}) = <b>${v.frac} of VO2max</b>`,
+    r2_rpe_ref: (v) => `Feel: ${v.list} of race pace. Endurance index E = ${v.E}${v.adj} (${v.levels}). Race landmarks with this E: ${v.marks}.`,
+    r2_check: (v) => ` Your equivalent endurance index: E ≈ ${v.E}. Check: beyond E = ${v.ceilingE} (${v.ceiling} over this duration), the effort is flagged as too ambitious.`,
+    r10_ref: (v) => `Base by effort: Easy (< ${v.i} of VO2max) ${v.easy} · Intense (${v.i}–${v.r}) ${v.intense} · Racing (> ${v.r}) ${v.racing} ml/h for ${v.ref} kg, +${v.deg} ml/h per °C above ${v.above} °C, between ${v.min} and ${v.max} ml/h.`,
+    r12_ref: (v) => `± points of VO2max depending on how reliable the measurement is: ${v.list}; ± ${v.c} points of carb share (individual variation: training, diet, sex).`,
     r4_pace_formula: (v) => `Oxygen: ${v.runVo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} = ${v.first} kcal/h at the start → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_formula: (v) => `Oxygen: ${v.frac} × ${v.vo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} = ${v.first} kcal/h at the start → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_ref: (v) => `1 litre of oxygen releases ${v.fat} kcal from fat, ${v.carb} kcal from carbs.`,
@@ -393,13 +603,11 @@ const TEXT = {
     r9_formula: (v) => `Final stock ÷ starting stock = ${v.final} ÷ ${v.start} = ${v.pct} → ${v.status}.`,
     r9_need: (v) => `Intake to finish at ${v.target} = (${v.carbTotal} − ${v.keep} × ${v.start}) ÷ ${v.hours} h = ${v.need} g/h (max ${v.max}).`,
     r9_ref: (v) => `≥ ${v.ok}: OK · ${v.tight}–${v.ok}: Tight · < ${v.tight}: Too low.`,
-    r10_ref: (v) => `Base: Easy ${v.easy} · Intense ${v.intense} · Racing ${v.racing} ml/h for ${v.ref} kg, +${v.deg} ml/h per °C above ${v.above} °C, between ${v.min} and ${v.max} ml/h.`,
     min15: '15 min', hour1: '1 h',
 
     // ---- V2 ----
-    sex: 'Sex (optional)', sex_none: 'Not set', sex_male: 'Male', sex_female: 'Female',
+    sex: 'Sex', sex_male: 'Male', sex_female: 'Female',
     power: 'Power (W)',
-    power_hint: 'Optional. Your planned average power (power meter): it replaces intensity and level.',
     reset_all: 'Clear my values',
     sum_power: (v) => `${v.w} W (${v.wkg} W/kg)`,
     range_title: 'Carb oxidation range',
@@ -423,13 +631,17 @@ const TEXT = {
     whatif_hint: 'Drag it: the curve, the table and the alerts update (replaces your planned carbs).',
     adv_range: (v) => `Range: depending on your profile, you burn between ${v.lo} and ${v.hi} g/h of carbs. Stock at the finish between ${v.fHigh} and ${v.fLow} of your starting stock.`,
     adv_range_worst: (v) => `If you burn more carbs than expected (high scenario), your final stock would drop to ${v.pct} (${v.status}). Keep a spare gel.`,
-    adv_power: (v) => `Your power of ${v.w} W (${v.wkg} W/kg) means ${v.pct} of your VO2max, an endurance index E ≈ ${v.E} (Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5).`,
-    adv_too_strong: (v) => `Very ambitious power: it needs ${v.pct} of your VO2max for ${v.dur}, beyond elite level (${v.ceiling} at most). Check your power, or your VO2max may be underestimated.`,
     hyp_title: 'Model hypotheses',
     hyp_intro: 'Know your profile better? Adjust the hypotheses: everything updates live.',
     hyp_reset: 'Reset hypotheses',
     hyp_E: 'Endurance index E',
-    hyp_E_hint: 'Sets the % of VO2max you hold. Lower = more enduring. Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5.',
+    hyp_E_hint: 'Used for perceived effort. Lower = more enduring. Beginner 10 · Intermediate 8 (default) · Experienced 6 · Elite 5.',
+    hyp_terrain: 'Terrain factor (trail)',
+    hyp_terrain_hint: '1.05 by default (trails). Raise towards 1.15–1.20 for very technical ground (scree, mud, snow).',
+    hyp_terrain_out: (v) => `× ${v.t} → ${v.pct} of VO2max`,
+    hyp_css: 'Effort at CSS (% of VO2max)',
+    hyp_css_hint: '85 % by default. Lower if your stroke is very economical, higher if you are a beginner.',
+    hyp_css_out: (v) => `${v.c} → ${v.pct} of VO2max`,
     hyp_E_out: (v) => `E = ${v.E} → ${v.pct} of VO2max`,
     hyp_run: 'Running cost (ml O₂/kg/m)',
     hyp_run_hint: 'Running economy: 0.20 on average. Lower = more economical stride.',
@@ -443,9 +655,84 @@ const TEXT = {
     hyp_result: (v) => `Result: <b>${v.gph} g/h</b> of carbs (${v.lo}–${v.hi}) · stock at the finish <b>${v.pct}</b>`,
     r1_sex: (v) => ` × ${v.f} (${v.sex}) = ${v.base} ml/kg/min`,
     r1_sex_ref: (v) => ` Sex (estimate only): ${v.list}.`,
-    r2_power_formula: (v) => `Power: ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
-    r2_power_ref: (v) => `Cycling cost (ACSM): ${v.cost} ml/kg/min per W/kg + ${v.base}. Your equivalent endurance index: E ≈ ${v.E}. Check: beyond E = ${v.ceilingE} (${v.ceiling} over this duration), the power is flagged as too ambitious. Landmarks: ${v.levels}.`,
-    r2_adjusted: (v) => ` Adjusted hypothesis: E = ${v.E} (instead of ${v.def}).`,
+
+    // V3 – F19 triathlon by segment
+    m_swim_short: 'Pace',
+    seg_swim: 'Swim', seg_bike: 'Bike', seg_run: 'Run', seg_t1: 'T1', seg_t2: 'T2',
+    seg_swim_short: 'Swim', seg_bike_short: 'Bike', seg_run_short: 'Run',
+    seg_time: 'Time',
+    tri_help: 'Your time and effort measure for each segment. The target time is worked out for you.',
+    tri_t1: 'T1 (min)', tri_t2: 'T2 (min)',
+    tri_trans_help: 'Transitions: easy effort (50 % of VO2max), no eating.',
+    tri_total: (v) => `Total: ${v.dur} = ${v.parts} + ${v.trans} min of transitions.`,
+    tri_hr_live: (v) => `That is ${v.pct} of your heart-rate reserve (max HR ${v.max} bpm if empty).`,
+    tri_rpe_live: (v) => `${v.k} of your race pace over the whole race (${v.race} of VO2max) = ${v.frac}.`,
+    tri_trans_effort: 'Transition, easy effort',
+    err_seg_duration: (v) => `${v.seg}: at least ${v.min} minutes.`,
+    sum_fraction_avg: (v) => `${v.pct} of VO2max on average`,
+    seg_title: 'By segment', seg_th_time: 'Time', seg_th_vo2: '% VO2max', seg_th_carbs: 'Carbs g/h',
+    seg_note: (v) => `You eat and drink only on the bike and the run (${v.eat}).`,
+    plan_eat_tri: (v) => `Eat ${v.gph} g of carbs per hour on the bike and the run (${v.eat}), ${v.total} g in total.`,
+    plan_drink_tri: (v) => `Drink about ${v.ml} ml per hour on the bike and the run, ${v.total} L in total.`,
+    tl_sub_tri: 'One row per segment; no eating while swimming or in transitions.',
+    adv_too_fast_seg: (v) => `${v.seg} very ambitious: ${v.pct} of your VO2max in a ${v.dur} triathlon, beyond elite level (${v.ceiling} at most). Check your values.`,
+    adv_tri_eat: (v) => `No fueling while swimming: start drinking and eating 10–15 min into the bike (${v.start}), then regularly on the bike and the run (${v.eat}).`,
+    r1_tri: (v) => ` → by segment: ${v.list} ml/kg/min`,
+    r2_tri_trans: (v) => `<b>T1, T2</b>: easy effort, ${v.f} of VO2max.`,
+    r2_tri_ref: 'Triathlon: the reference duration (index E, perceived effort, check) is the whole race time; each segment uses the sport factor of its sport (R1).',
+    r4_tri: (v) => `Oxygen by phase (× ${v.kg} kg × 60 ÷ 1000): ${v.list} → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
+    r8_tri: 'Triathlon: food only counts on the bike and the run.',
+    r10_tri: 'bike + run',
+
+    // V3 – F21 products and feeding schedule
+    fuel_title: 'Your products and timing',
+    fuel_intro: 'Tick what you use and adjust the carbs per unit (see the pack).',
+    p_gel: 'Gels', p_bar: 'Bars', p_drink: 'Sports drink',
+    p_gel_one: 'Gel', p_bar_one: 'Bar',
+    p_per_unit: 'g / unit', p_per_bottle: 'g / 500 ml',
+    p_gel_g: 'Carbs per gel (g)', p_bar_g: 'Carbs per bar (g)', p_drink_g: 'Carbs per 500 ml bottle (g)',
+    fuel_none: 'No carbs planned: nothing to carry, drink as planned.',
+    fuel_drink_mix: (v) => `Sports drink (${v.g} g per ${v.ml} ml): it brings ${v.gph} g/h.`,
+    fuel_drink_water: 'Drink: water (no carbs).',
+    fuel_rhythm: (v) => `Drink about ${v.ml} ml every 15 min, from the start.`,
+    fuel_rhythm_tri: (v) => `Drink about ${v.ml} ml every 15 min on the bike and the run.`,
+    fuel_solids: (v) => `From gels and bars: ${v.gph} g/h, as in the table.`,
+    fuel_no_solid: (v) => `${v.gph} g/h missing: tick gels or bars.`,
+    fuel_drink_covers: 'The drink covers all your planned carbs: no gel or bar needed.',
+    fuel_too_short: 'Effort too short to place an intake: the drink is enough.',
+    fuel_when: 'When to eat',
+    fuel_th_time: 'Time', fuel_th_what: 'Product', fuel_th_carbs: 'Carbs', fuel_th_cum: 'Total*',
+    fuel_total: (v) => `* Running total including the drink. Total: ${v.total} g (${v.solid} g solid + ${v.drink} g drink) for ${v.planned} g planned. Nothing in the last 10 minutes.`,
+    fuel_carry: 'To carry',
+    fuel_n_gels: (v) => `${v.n} gel${v.n > 1 ? 's' : ''}`,
+    fuel_n_bars: (v) => `${v.n} bar${v.n > 1 ? 's' : ''}`,
+    fuel_n_bottles_mix: (v) => `${v.n} × ${v.ml} ml bottle${v.n > 1 ? 's' : ''} of sports drink`,
+    fuel_n_bottles: (v) => `${v.n} × ${v.ml} ml bottle${v.n > 1 ? 's' : ''} of water`,
+    fuel_carry_note: 'Or take them at aid stations. Keep 1 or 2 extra products in reserve.',
+
+    // V3 – F22 sweat test and saved plans
+    sweat_title: 'Sweat test (optional)',
+    sweat_help: 'Weigh yourself naked and dry before and after a ~1 h run or ride at race pace, without peeing in between. Your sweat rate then replaces the hydration estimate.',
+    sweat_before: 'Weight before (kg)', sweat_after: 'Weight after (kg)', sweat_drank: 'Water drunk (ml)',
+    sweat_min: 'Duration (min)', sweat_temp: 'Test temp. (°C)', sweat_clear: 'Clear the test',
+    sweat_incomplete: 'Fill in weight before, weight after, duration and temperature to use your test.',
+    sweat_live: (v) => `Sweat rate: ${v.rate} L/h · weight loss ${v.loss} %${v.warn}. At ${v.temp} °C: about ${v.atRace} ml/h of sweat → drink ${v.ml} ml/h.`,
+    sweat_warn: ' (over 2 %: drink more)',
+    err_sweat: 'Sweat test incomplete: fill in weight before, weight after, duration and temperature (water drunk: empty = 0), or clear the test.',
+    err_sweat_rate: (v) => `Check your sweat test: ${v.rate} L/h of sweat (expected between 0 and ${v.max} L/h).`,
+    plan_drink_sweat: '(from your sweat test)',
+    adv_sweat_loss: (v) => `During your test you lost ${v.loss} % of your weight: above 2 %, performance drops. Drink more during the effort.`,
+    r10_sweat: (v) => `Test: (${v.before} − ${v.after} kg + ${v.drank} ml) ÷ ${v.min} min = ${v.rate} L/h → ${v.diff} °C × ${v.deg} ml/h → ${v.atRace} ml/h of sweat × ${v.share} = ${v.raw} → <b>${v.ml} ml/h</b>`,
+    r10_sweat_ref: (v) => `Sweat rate = weight lost + water drunk, per hour (1 kg ≈ 1 L). +${v.deg} ml/h per °C warmer than the test; drink ${v.share} of the sweat, between 300 and 1000 ml/h.`,
+    plans_title: (v) => `My race plans (${v.n})`,
+    plans_name: 'Plan name', plans_placeholder: 'Name (e.g. London Marathon)',
+    plans_save: 'Save', plans_open: 'Open', plans_delete: 'Delete', plans_confirm: 'Confirm?',
+    plans_empty: 'No saved plan yet. Save your current values to find them again later (in this browser).',
+    plans_saved: (v) => `Plan “${v.name}” saved.`,
+    plans_updated: (v) => `Plan “${v.name}” updated.`,
+    plans_opened: (v) => `Plan “${v.name}” opened.`,
+    plans_deleted: (v) => `Plan “${v.name}” deleted.`,
+    plans_error: 'Could not save: storage is blocked by the browser.',
     r5_offset: (v) => ` ${v.pts} points (${v.why})`,
     why_sex: 'female', why_hyp: 'hypothesis',
     r5_sex_ref: (v) => ` Women: ${v.pts} points (more fat burned at the same intensity).`,
@@ -454,7 +741,6 @@ const TEXT = {
     r11_not: ' (not needed here)',
     r11_ref: (v) => `Advised from ${v.hours} h of effort or above ${v.hot} °C: ${v.mgl} mg per litre drunk on average, more if your sweat is very salty.`,
     r12_formula: (v) => `Low: ${v.fLo} of VO2max, carb share − ${v.c} points → <b>${v.lo} g/h</b> · Central: ${v.fMid} → <b>${v.mid} g/h</b> · High: ${v.fHi}, + ${v.c} points → <b>${v.hi} g/h</b>`,
-    r12_ref: (v) => `± ${v.uLevel} points of VO2max when the effort comes from the level, ± ${v.uMeasured} when it comes from your distance or power; ± ${v.c} points of carb share (individual variation: training, diet, sex).`,
     sources: 'Sources: Péronnet & Thibault endurance index (1989); "crossover" concept (Brooks & Mercier, 1994; van Loon, 2001); energy equivalents of oxygen (Weir, 1949); ACSM running and cycling cost equations; sex differences (Tarnopolsky, 2008); endurance carb guidelines (Burke 2011, Jeukendrup 2014); ACSM hydration (Sawka, 2007); sodium (McCubbin, 2020). Values rounded and simplified.',
   },
 };
@@ -486,11 +772,19 @@ const ICON_PATHS = {
   calc:      '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7M8.5 11.5h1M14.5 11.5h1M8.5 15.5h1M14.5 15.5h1"/>',
   chevron:   '<path d="M6 9l6 6 6-6"/>',
   thermo:    '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/>',
+  heart:     '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/><path d="M5 12h3l1.5-2.5 2 5 1.5-2.5h6"/>',
   sliders:   '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   printer:   '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
   salt:      '<path d="M8 9h8l1.4 11a1 1 0 0 1-1 1.1H7.6a1 1 0 0 1-1-1.1z"/><path d="M8.5 9c0-3.5 1.5-6 3.5-6s3.5 2.5 3.5 6"/><path d="M11 6h.01M13 6h.01"/>',
   reset:     '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/>',
   bolt:      '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  gel:       '<path d="M9 3h6v3l2 3v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9l2-3z"/><path d="M7 13h10"/>',
+  bar:       '<rect x="3" y="8" width="18" height="8" rx="2"/><path d="M8 8v8M16 8v8"/>',
+  bottle:    '<path d="M10 2h4v3l1.5 2.5V20a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2V7.5L10 5z"/><path d="M8.5 12h7"/>',
+  folder:    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  save:      '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
+  trash:     '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  open:      '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 
 function icon(name, extraClass) {
@@ -557,21 +851,56 @@ function kcalPerLitre(carbShare) {
   return o.kcalPerLitreFat + (o.kcalPerLitreCarb - o.kcalPerLitreFat) * carbShare;
 }
 
-// R4 + R5 + R8 – energy and carbs burned, step by step (share drifts over time)
-function buildSteps(hours, fraction, litresPerHour, temp, weatherFactor, carbOffset) {
+// R4 + R5 + R8 – energy and carbs burned, step by step (share drifts over time).
+// phases = [{ key, from, to, fraction, litresPerHour, canEat }]: one for a single sport,
+// five for a triathlon (F19). cuts = extra step boundaries (start of each triathlon segment).
+function buildSteps(hours, phases, temp, weatherFactor, carbOffset, cuts = []) {
   const t = RULES.timeline;
   const step = hours < t.shortUnderHours ? t.shortStep : t.longStep;
   const steps = [];
+  const byPhase = {};
+  phases.forEach((ph) => { byPhase[ph.key] = { kcal: 0, burned: 0, hours: 0 }; });
   let time = 0;
   while (hours - time > 1e-9) {
-    const len = Math.min(step, hours - time);
-    const share = carbShareAt(fraction, temp, time + len / 2, carbOffset);
-    const kcalPerHour = litresPerHour * kcalPerLitre(share) * weatherFactor;
-    const carbPerHour = (kcalPerHour * share) / RULES.kcalPerGram;
-    steps.push({ from: time, to: time + len, len, share, kcalPerHour, carbPerHour, kcal: kcalPerHour * len, burned: carbPerHour * len });
-    time += len;
+    const nextCut = cuts.find((c) => c > time + 1e-9);
+    const boundary = Math.min(nextCut === undefined ? Infinity : nextCut, hours);
+    let end = Math.min(time + step, boundary);
+    // Triathlon: no tiny leftover row before a segment change or the finish (< ¼ step → merged)
+    if (cuts.length && boundary - end > 1e-9 && boundary - end < step / 4) end = boundary;
+    const len = end - time;
+    const s = { from: time, to: end, len, kcal: 0, burned: 0, eatHours: 0, shareTime: 0, seg: null };
+    let longest = 0;
+    phases.forEach((ph) => {
+      const a = Math.max(time, ph.from);
+      const b = Math.min(end, ph.to);
+      const piece = b - a;
+      if (piece <= 1e-9) return;
+      const share = carbShareAt(ph.fraction, temp, (a + b) / 2, carbOffset);
+      const kcalPerHour = ph.litresPerHour * kcalPerLitre(share) * weatherFactor;
+      const burned = ((kcalPerHour * share) / RULES.kcalPerGram) * piece;
+      s.kcal += kcalPerHour * piece;
+      s.burned += burned;
+      s.shareTime += share * piece;
+      if (ph.canEat) s.eatHours += piece;
+      byPhase[ph.key].kcal += kcalPerHour * piece;
+      byPhase[ph.key].burned += burned;
+      byPhase[ph.key].hours += piece;
+      if (piece > longest && ph.effort) { longest = piece; s.seg = ph.key; }
+    });
+    s.share = s.shareTime / len;
+    s.kcalPerHour = s.kcal / len;
+    s.carbPerHour = s.burned / len;
+    steps.push(s);
+    time = end;
   }
-  return { step, litresPerHour, steps };
+  return { step, steps, byPhase };
+}
+
+// Time-weighted average of a phase property
+function phaseAverage(phases, prop, filter) {
+  const list = filter ? phases.filter(filter) : phases;
+  const total = list.reduce((sum, p) => sum + (p.to - p.from), 0);
+  return total > 0 ? list.reduce((sum, p) => sum + p[prop] * (p.to - p.from), 0) / total : 0;
 }
 
 function reservesFor(weight, loading) {
@@ -598,7 +927,7 @@ function simulate(startStock, steps, eatPerHour) {
   let stock = startStock;
   let emptyAt = null;
   steps.forEach((s) => {
-    const eaten = eatPerHour * s.len;
+    const eaten = eatPerHour * s.eatHours; // eating only in phases where it is possible (F19)
     const raw = stock - s.burned + eaten;
     if (raw <= 0 && emptyAt === null && s.burned > eaten) {
       emptyAt = s.from + s.len * (stock / (s.burned - eaten));
@@ -619,12 +948,62 @@ function hydrationFor(intensity, weight, temp) {
 }
 
 // R11 – Sodium per hour, from the drink volume
-function sodiumFor(hours, temp, mlPerHour) {
+function sodiumFor(hours, temp, mlPerHour, drinkHours = hours) {
   const s = RULES.sodium;
   const needed = hours >= s.fromHours || temp > s.hotAbove;
   const raw = (mlPerHour / 1000) * s.mgPerLitre;
   const mgPerHour = Math.round(raw / s.roundTo) * s.roundTo;
-  return { needed, raw, mgPerHour, total: mgPerHour * hours };
+  return { needed, raw, mgPerHour, total: mgPerHour * drinkHours };
+}
+
+// F22 – Personal sweat test → sweat rate, then drink volume for the race
+function sweatRateFor(test) {
+  const hours = test.minutes / 60;
+  const lossKg = test.before - test.after;
+  const rate = (lossKg + test.drank / 1000) / hours; // L/h
+  return { hours, lossKg, rate, lossShare: lossKg / test.before };
+}
+
+function hydrationFromSweat(test, temp) {
+  const s = RULES.sweat;
+  const h = RULES.hydration;
+  const sweat = sweatRateFor(test);
+  const tempDiff = temp - test.temp;
+  const atRace = Math.max(0, sweat.rate * 1000 + s.perDegree * tempDiff); // ml/h
+  const raw = Math.round(atRace * s.replaceShare);
+  return { fromSweat: true, sweat, test, tempDiff, atRace, raw, mlPerHour: clamp(raw, h.min, h.max) };
+}
+
+// F21 – Feeding schedule: grams → products, and when to take them.
+// products = { gel, bar, drink } grams per unit, or null when not used.
+function feedingSchedule(r, planned, products) {
+  const S = RULES.schedule;
+  const eatHours = r.eatHours;
+  const bottles = (r.hydration.mlPerHour * eatHours) / S.bottleMl;
+  const drinkGph = products.drink ? Math.min(planned, (r.hydration.mlPerHour / S.bottleMl) * products.drink) : 0;
+  const solidGph = Math.max(0, planned - drinkGph);
+  const out = { drinkGph, solidGph, bottles: Math.ceil(bottles - 0.05), events: [], counts: { gel: 0, bar: 0 }, solidTotal: 0 };
+  if (solidGph <= 0 || (!products.gel && !products.bar)) return out;
+
+  const phaseAt = (time) => r.phases.find((p) => time >= p.from - 1e-9 && time < p.to - 1e-9) || r.phases[r.phases.length - 1];
+  const eatableBefore = (time) => r.phases.reduce((sum, p) => sum + (p.canEat ? Math.max(0, Math.min(time, p.to) - p.from) : 0), 0);
+  const step = S.checkMinutes / 60;
+  const last = r.hours - S.stopBeforeEndMinutes / 60;
+  let eaten = 0;
+  for (let time = S.firstMinutes / 60; time <= last + 1e-9; time += step) {
+    const ph = phaseAt(time);
+    if (!ph.canEat) continue;
+    const barsOk = (ph.sport === 'cycling' || ph.sport === 'trail') && time < S.barsUntilShare * r.hours;
+    const kind = products.bar && (barsOk || !products.gel) ? 'bar' : 'gel';
+    const g = products[kind];
+    if (solidGph * eatableBefore(time) - eaten >= g / 2) {
+      eaten += g;
+      out.counts[kind] += 1;
+      out.events.push({ time, kind, g, seg: ph.key, solid: eaten, drink: drinkGph * eatableBefore(time) });
+    }
+  }
+  out.solidTotal = eaten;
+  return out;
 }
 
 // F12 – Carb-loading plan in grams for this weight
@@ -632,75 +1011,169 @@ function loadingPlanFor(weight) {
   return RULES.loadingPlan.map((d) => ({ ...d, gMin: d.min * weight, gMax: d.max * weight }));
 }
 
-// R2 – Share of VO2max held. Best information first: power (cycling) > pace (running) > level.
-// hyp = adjustable hypotheses (F18); null values mean "use the default".
-function effortFor(inp, hours, vo2, hyp) {
-  const p = RULES.pace;
-  const levelE = p.levels[inp.level];
-  const E = hyp.E === null ? levelE : hyp.E;
-  const runCost = hyp.runCost === null ? RULES.runningCost.runMlPerKgPerMetre : hyp.runCost;
-  const bikeCost = hyp.bikeCost === null ? RULES.cyclingCost.mlPerWatt : hyp.bikeCost;
-  const raceF = raceFraction(hours, E);
-  const ceilingF = raceFraction(hours, p.ceilingIndex);
-  const intensityFactor = p.intensity[inp.intensity];
-
-  let fraction;
-  let measured = null;
-  if (inp.power !== null) {
-    // (c) from the cycling power
-    const o2 = cyclingVo2(inp.power, inp.weight, bikeCost);
-    fraction = o2 / vo2.value;
-    measured = { mode: 'power', watts: inp.power, wPerKg: inp.power / inp.weight, cost: bikeCost, vo2: o2 };
-  } else if (inp.distance !== null) {
-    // (a) from the running pace
-    const metresPerMin = (inp.distance * 1000) / (hours * 60);
-    const run = runningVo2(metresPerMin, runCost);
-    fraction = run.vo2 / vo2.value;
-    measured = { mode: 'pace', metresPerMin, ...run, secPerKm: (hours * 3600) / inp.distance };
-  } else {
-    // (b) from level + intensity
-    fraction = raceF * intensityFactor;
-  }
-
-  let effortIntensity = inp.intensity;
-  if (measured) {
-    measured.impliedE = impliedIndex(fraction, hours);
-    measured.tooFast = fraction > ceilingF;
-    // Intensity used for hydration, deduced from the effort vs this level's race pace
-    const k = fraction / raceF;
-    effortIntensity = k >= 0.94 ? 'racing' : k >= 0.79 ? 'intense' : 'easy';
-  }
-
-  return {
-    mode: measured ? measured.mode : 'level',
-    levelE, E, eAdjusted: hyp.E !== null, runCost, bikeCost, raceF, ceilingF, intensityFactor,
-    fraction, measured, effortIntensity,
-  };
+// Value of a hypothesis: the user's slider value, or the default
+function hypValue(hyp, key, fallback) {
+  return hyp[key] === null || hyp[key] === undefined ? fallback : hyp[key];
 }
 
-// R4 → R9 for one scenario (central, low or high)
-function scenario(inp, hours, fraction, vo2Value, weatherFactor, carbOffset, startTotal) {
-  const litresPerHour = (fraction * vo2Value * inp.weight * 60) / 1000;
-  const burn = buildSteps(hours, fraction, litresPerHour, inp.temp, weatherFactor, carbOffset);
+// Effort-km on a course with climb: km + D+ ÷ 100
+function effortKm(km, dplus) {
+  return km + dplus / RULES.climb.metresPerKm;
+}
+
+// Estimated max heart rate (Tanaka), lower in the water
+function hrMaxEstimate(age, sport) {
+  const h = RULES.hr;
+  return h.maxBase - h.maxPerYear * age - (sport === 'swimming' ? h.swimOffset : 0);
+}
+
+// R2 – Share of VO2max held, from the effort metric (inp.method).
+// hyp = adjustable hypotheses (F18); null values mean "use the default".
+// hours = time of this effort; raceHours = whole race (differs for a triathlon segment, F19).
+function effortFor(inp, hours, vo2, hyp, raceHours = hours) {
+  const p = RULES.pace;
+  const E = hypValue(hyp, 'E', p.defaultE);
+  const raceF = raceFraction(raceHours, E);
+  const ceilingF = raceFraction(raceHours, p.ceilingIndex);
+  const d = { mode: inp.method, E, eAdjusted: hyp.E !== null, raceF, ceilingF };
+
+  if (inp.method === 'pace') {
+    // (a) running / trail: effort-km → flat-equivalent speed → O2 cost (ACSM) × terrain
+    d.runCost = hypValue(hyp, 'runCost', RULES.runningCost.runMlPerKgPerMetre);
+    d.terrain = inp.sport === 'trail' ? hypValue(hyp, 'terrain', RULES.terrain.trail) : RULES.terrain[inp.sport];
+    d.km = inp.distance;
+    d.dplus = inp.dplus;
+    d.kmEffort = effortKm(inp.distance, inp.dplus);
+    d.metresPerMin = (d.kmEffort * 1000) / (hours * 60);
+    const run = runningVo2(d.metresPerMin, d.runCost);
+    d.running = run.running;
+    d.cost = run.cost;
+    d.flatVo2 = run.vo2;
+    d.vo2 = run.vo2 * d.terrain;
+    d.secPerKm = (hours * 3600) / inp.distance;
+    d.secPerKmEffort = (hours * 3600) / d.kmEffort;
+    d.fraction = d.vo2 / vo2.value;
+  } else if (inp.method === 'power') {
+    // (b) cycling power → O2 cost (ACSM)
+    d.cost = hypValue(hyp, 'bikeCost', RULES.cyclingCost.mlPerWatt);
+    d.watts = inp.power;
+    d.wPerKg = inp.power / inp.weight;
+    d.vo2 = cyclingVo2(inp.power, inp.weight, d.cost);
+    d.fraction = d.vo2 / vo2.value;
+  } else if (inp.method === 'swim') {
+    // (c) swimming pace relative to CSS
+    d.cssFraction = hypValue(hyp, 'cssFraction', RULES.swim.cssFraction);
+    d.swimDist = inp.swimDist;
+    d.cssSec = inp.cssMin * 60 + inp.cssSec;                // per 100 m
+    d.paceSec = (hours * 3600) / (inp.swimDist / 100);      // per 100 m
+    d.speedRatio = d.cssSec / d.paceSec;
+    d.fraction = d.cssFraction * Math.pow(d.speedRatio, RULES.swim.exponent);
+  } else if (inp.method === 'hr') {
+    // (d) heart rate: % of heart-rate reserve ≈ % of VO2 reserve (Swain)
+    d.hr = inp.hr;
+    d.hrMaxEstimated = inp.hrMax === null;
+    d.hrMax = d.hrMaxEstimated ? hrMaxEstimate(inp.age, inp.sport) : inp.hrMax;
+    d.hrRestDefault = inp.hrRest === null;
+    d.hrRest = d.hrRestDefault ? RULES.hr.restDefault : inp.hrRest;
+    d.reserve = (d.hr - d.hrRest) / (d.hrMax - d.hrRest);
+    d.restShare = RULES.hr.restMl / vo2.value;
+    d.fraction = d.restShare + d.reserve * (1 - d.restShare);
+  } else {
+    // (e) perceived effort × race share for this duration
+    d.rpe = inp.rpe;
+    d.rpeFactor = RULES.rpe[inp.rpe];
+    d.fraction = raceF * d.rpeFactor;
+  }
+
+  d.measured = inp.method !== 'rpe';
+  if (d.measured) {
+    d.impliedE = impliedIndex(d.fraction, raceHours);
+    d.tooFast = d.fraction > ceilingF;
+  }
+  const h = RULES.hydration;
+  d.effortIntensity = d.fraction >= h.racingFrom ? 'racing' : d.fraction >= h.intenseFrom ? 'intense' : 'easy';
+  return d;
+}
+
+// R1 + R2 → phases of the effort. One phase for a single sport; for a triathlon (F19)
+// swim → T1 → bike → T2 → run, each segment with its own sport factor and effort measure.
+function buildPhases(inp, hyp) {
+  const g = RULES.range;
+  if (inp.sport !== 'triathlon') {
+    const hours = inp.hours + inp.minutes / 60;
+    const vo2 = vo2maxFor(inp.sport, inp.age, inp.vo2max, inp.sex);
+    const effort = effortFor(inp, hours, vo2, hyp);
+    return {
+      hours, vo2, cuts: [],
+      phases: [{ key: 'all', sport: inp.sport, from: 0, to: hours, fraction: effort.fraction, vo2, vo2Value: vo2.value, u: g.fractionPts[effort.mode], canEat: true, effort }],
+    };
+  }
+  const T = RULES.triathlon;
+  const tri = inp.tri;
+  const isTransition = (k) => k === 't1' || k === 't2';
+  const lenOf = (k) => (isTransition(k) ? tri[k] / 60 : tri[k].hours);
+  const hours = T.order.reduce((sum, k) => sum + lenOf(k), 0);
+  const base = vo2maxFor('running', inp.age, inp.vo2max, inp.sex); // sport factor 1
+  const phases = [];
+  const cuts = [];
+  let time = 0;
+  T.order.forEach((k) => {
+    const len = lenOf(k);
+    if (len > 0) {
+      const ph = { key: k, from: time, to: time + len, canEat: T.canEat[k] };
+      if (isTransition(k)) {
+        Object.assign(ph, { sport: 'transition', fraction: T.transitionFraction, vo2: base, vo2Value: base.value, u: 0, effort: null });
+      } else {
+        const sport = T.sport[k];
+        const vo2 = vo2maxFor(sport, inp.age, inp.vo2max, inp.sex);
+        const segInp = { ...tri[k], sport, weight: inp.weight, age: inp.age, hrMax: tri.hrMax, hrRest: tri.hrRest };
+        const effort = effortFor(segInp, len, vo2, hyp, hours);
+        Object.assign(ph, { sport, fraction: effort.fraction, vo2, vo2Value: vo2.value, u: g.fractionPts[effort.mode], effort });
+      }
+      phases.push(ph);
+      time += len;
+    }
+    if ((k === 'swim' || k === 'bike') && time < hours - 1e-9) cuts.push(time);
+  });
+  return { hours, vo2: base, cuts, phases };
+}
+
+// R4 → R9 for one scenario. shift: 0 central, −1 low, +1 high (± u points of VO2max per phase, R12)
+function scenario(inp, hours, phases, shift, weatherFactor, carbOffset, startTotal, cuts) {
+  const ph = phases.map((p) => {
+    const fraction = shift < 0 ? Math.max(RULES.pace.min, p.fraction - p.u) : p.fraction + shift * p.u;
+    return { ...p, fraction, litresPerHour: (fraction * p.vo2Value * inp.weight * 60) / 1000 };
+  });
+  const burn = buildSteps(hours, ph, inp.temp, weatherFactor, carbOffset, cuts);
+  burn.litresPerHour = phaseAverage(ph, 'litresPerHour');
   const kcalTotal = burn.steps.reduce((sum, s) => sum + s.kcal, 0);
   const carbTotal = burn.steps.reduce((sum, s) => sum + s.burned, 0);
   const sim = simulate(startTotal, burn.steps, inp.planned);
   sim.step = burn.step;
   const ratio = sim.final / startTotal;
   return {
-    fraction, carbOffset, burn, kcalTotal, carbTotal,
+    fraction: phaseAverage(ph, 'fraction'), phases: ph, carbOffset, burn, kcalTotal, carbTotal,
     kcalPerHour: kcalTotal / hours, carbPerHour: carbTotal / hours,
     sim, ratio, status: statusFor(ratio),
   };
 }
 
 function calculate(inp) {
-  const hours = inp.hours + inp.minutes / 60;
   const hyp = inp.hyp;
+  const { hours, vo2, cuts, phases } = buildPhases(inp, hyp);           // R1 + R2
+  const tri = inp.sport === 'triathlon';
+  const p = RULES.pace;
+  const h = RULES.hydration;
 
-  const vo2 = vo2maxFor(inp.sport, inp.age, inp.vo2max, inp.sex);        // R1
-  const effort = effortFor(inp, hours, vo2, hyp);                        // R2
-  const fraction = effort.fraction;
+  // Effort summary: the single sport's effort, or a triathlon wrapper
+  let effort = phases[0].effort;
+  if (tri) {
+    const E = hypValue(hyp, 'E', p.defaultE);
+    effort = { mode: 'tri', measured: false, E, eAdjusted: hyp.E !== null, raceF: raceFraction(hours, E), ceilingF: raceFraction(hours, p.ceilingIndex) };
+  }
+  const eatHours = phases.reduce((sum, ph) => sum + (ph.canEat ? ph.to - ph.from : 0), 0);
+  const hydFraction = phaseAverage(phases, 'fraction', (ph) => ph.canEat);
+  const effortIntensity = hydFraction >= h.racingFrom ? 'racing' : hydFraction >= h.intenseFrom ? 'intense' : 'easy';
 
   const weather = weatherBand(inp.temp);                                 // R3
   const usual = reservesFor(inp.weight, false);                          // R6
@@ -711,13 +1184,13 @@ function calculate(inp) {
   const sexOffset = RULES.sex.carbShareOffset[inp.sex];
   const hypOffset = hyp.carbOffset === null ? 0 : hyp.carbOffset;
   const carbOffset = sexOffset + hypOffset;
-  const central = scenario(inp, hours, fraction, vo2.value, weather.factor, carbOffset, start.total);
+  const central = scenario(inp, hours, phases, 0, weather.factor, carbOffset, start.total, cuts);
+  const fraction = central.fraction;
 
   // F17 / R12 – range: low and high scenarios
   const g = RULES.range;
-  const u = effort.mode === 'level' ? g.fractionPtsLevel : g.fractionPtsMeasured;
-  const low = scenario(inp, hours, Math.max(RULES.pace.min, fraction - u), vo2.value, weather.factor, carbOffset - g.carbSharePts, start.total);
-  const high = scenario(inp, hours, fraction + u, vo2.value, weather.factor, carbOffset + g.carbSharePts, start.total);
+  const low = scenario(inp, hours, phases, -1, weather.factor, carbOffset - g.carbSharePts, start.total, cuts);
+  const high = scenario(inp, hours, phases, 1, weather.factor, carbOffset + g.carbSharePts, start.total, cuts);
 
   const burn = central.burn;
   const firstStep = burn.steps[0];
@@ -727,20 +1200,20 @@ function calculate(inp) {
   const recommended = recommendedIntake(hours);                          // R7
 
   const keepShare = 1 - RULES.alerts.okFrom;                             // R9
-  const neededRaw = (central.carbTotal - keepShare * start.total) / hours;
+  const neededRaw = (central.carbTotal - keepShare * start.total) / eatHours;
   const needed = Math.min(RULES.intakeMax, Math.max(0, neededRaw));
   const best = simulate(loaded.total, burn.steps, RULES.intakeMax);
   const bestStatus = statusFor(best.final / loaded.total);
 
-  const hydration = hydrationFor(effort.effortIntensity, inp.weight, inp.temp); // R10
-  const sodium = sodiumFor(hours, inp.temp, hydration.mlPerHour);              // R11
+  // R10 – hydration: from the sweat test when given (F22), else from the effort band
+  const hydration = inp.sweat ? hydrationFromSweat(inp.sweat, inp.temp) : hydrationFor(effortIntensity, inp.weight, inp.temp);
+  const sodium = sodiumFor(hours, inp.temp, hydration.mlPerHour, eatHours);    // R11
   const loadingPlan = loadingPlanFor(inp.weight);                              // F12
 
   return {
-    hours, vo2, effort, E: effort.E, raceF: effort.raceF, ceilingF: effort.ceilingF,
-    intensityFactor: effort.intensityFactor, fraction, measured: effort.measured,
-    effortIntensity: effort.effortIntensity,
-    weather, burn, firstStep, lastStep, hot, sexOffset, hypOffset, carbOffset, rangeU: u,
+    sport: inp.sport, tri, hours, eatHours, vo2, effort, E: effort.E, raceF: effort.raceF, ceilingF: effort.ceilingF,
+    fraction, hydFraction, effortIntensity, phases: central.phases, byPhase: burn.byPhase,
+    weather, burn, firstStep, lastStep, hot, sexOffset, hypOffset, carbOffset, rangeU: tri ? null : phases[0].u,
     kcalPerHour: central.kcalPerHour, kcalTotal: central.kcalTotal,
     carbPerHour: central.carbPerHour, carbTotal: central.carbTotal,
     usual, loaded, start, recommended,
@@ -755,28 +1228,66 @@ function calculate(inp) {
 /* =====================================================================
    5. PAGE
    ===================================================================== */
-const HYP_DEFAULT = { E: null, runCost: null, bikeCost: null, carbOffset: null };
+const HYP_DEFAULT = { E: null, runCost: null, terrain: null, bikeCost: null, cssFraction: null, carbOffset: null };
 
 const state = {
   lang: 'fr',
   sport: 'running',
-  intensity: 'easy',
-  level: 'intermediate',
+  method: 'pace',            // R2 – how the effort is measured
+  rpe: 'rpe2',
   loading: 'no',
-  sex: 'none',
+  sex: 'male',
   calculated: false,
   plannedTouched: false,
   hyp: { ...HYP_DEFAULT },   // F18 – null = default value
+  tri: triDefaults(),        // F19 – effort measure per triathlon segment
 };
 let lastResult = null;       // kept to redraw the chart when the window is resized
+let lastInputs = null;
+
+function triDefaults() {
+  return { swim: { method: 'swim', rpe: 'rpe3' }, bike: { method: 'power', rpe: 'rpe3' }, run: { method: 'pace', rpe: 'rpe3' } };
+}
+
+// F19 – triathlon fields: segment, effort method (if specific), inp key, limit, label, default
+const TRI_SEGMENTS = ['swim', 'bike', 'run'];
+const TRI_FIELDS = {
+  't-swim-h': { seg: 'swim', key: 'h', limit: 'segHours', label: 'seg_time', zero: true, def: '0' },
+  't-swim-m': { seg: 'swim', key: 'm', limit: 'segMinutes', label: 'seg_time', zero: true, def: '40' },
+  't-swim-dist': { seg: 'swim', method: 'swim', key: 'swimDist', limit: 'swimDist', label: 'swim_dist', def: '1900' },
+  't-swim-cssMin': { seg: 'swim', method: 'swim', key: 'cssMin', limit: 'cssMin', label: 'css', def: '1' },
+  't-swim-cssSec': { seg: 'swim', method: 'swim', key: 'cssSec', limit: 'cssSec', label: 'css', zero: true, def: '50' },
+  't-swim-hr': { seg: 'swim', method: 'hr', key: 'hr', limit: 'hr', label: 'hr_avg', def: '140' },
+  't-bike-h': { seg: 'bike', key: 'h', limit: 'segHours', label: 'seg_time', zero: true, def: '2' },
+  't-bike-m': { seg: 'bike', key: 'm', limit: 'segMinutes', label: 'seg_time', zero: true, def: '45' },
+  't-bike-power': { seg: 'bike', method: 'power', key: 'power', limit: 'power', label: 'power', def: '165' },
+  't-bike-hr': { seg: 'bike', method: 'hr', key: 'hr', limit: 'hr', label: 'hr_avg', def: '140' },
+  't-run-h': { seg: 'run', key: 'h', limit: 'segHours', label: 'seg_time', zero: true, def: '2' },
+  't-run-m': { seg: 'run', key: 'm', limit: 'segMinutes', label: 'seg_time', zero: true, def: '0' },
+  't-run-dist': { seg: 'run', method: 'pace', key: 'distance', limit: 'distance', label: 'distance', def: '21.1' },
+  't-run-dplus': { seg: 'run', method: 'pace', key: 'dplus', limit: 'dplus', label: 'dplus', optional: true, def: '' },
+  't-run-hr': { seg: 'run', method: 'hr', key: 'hr', limit: 'hr', label: 'hr_avg', def: '150' },
+  't-t1': { key: 't1', limit: 'transition', label: 'tri_t1', zero: true, def: '4' },
+  't-t2': { key: 't2', limit: 'transition', label: 'tri_t2', zero: true, def: '3' },
+  't-hrMax': { key: 'hrMax', limit: 'hrMax', label: 'hr_max', optional: true, hrOnly: true, def: '' },
+  't-hrRest': { key: 'hrRest', limit: 'hrRest', label: 'hr_rest', optional: true, hrOnly: true, def: '' },
+};
+// F22 – sweat test fields → limits
+const SWEAT_FIELDS = { sweatBefore: 'sweatWeight', sweatAfter: 'sweatWeight', sweatDrank: 'sweatDrank', sweatMin: 'sweatMin', sweatTemp: 'temp' };
+// F21 – products
+const PRODUCTS = ['gel', 'bar', 'drink'];
+const PLANS_KEY = 'fuel2run.plans';
 
 const $ = (id) => document.getElementById(id);
-const FIELDS = ['hours', 'minutes', 'temp', 'distance', 'power', 'weight', 'age', 'vo2max', 'planned'];
-const OPTIONAL = ['vo2max', 'distance', 'power'];
-const TOGGLES = ['sport', 'intensity', 'level', 'loading', 'sex'];
-const DISTANCE_SPORTS = ['running']; // a distance gives the pace (flat running)
-const POWER_SPORTS = ['cycling'];    // a power gives the effort
+const FIELDS = ['hours', 'minutes', 'temp', 'distance', 'dplus', 'power', 'swimDist', 'cssMin', 'cssSec',
+  'hr', 'hrMax', 'hrRest', 'weight', 'age', 'vo2max', 'planned'];
+const OPTIONAL = ['vo2max', 'dplus', 'hrMax', 'hrRest'];
+const ZERO_IF_EMPTY = ['hours', 'minutes', 'cssSec'];
+// Fields that belong to one effort method (ignored with the others)
+const FIELD_METHOD = { distance: 'pace', dplus: 'pace', power: 'power', swimDist: 'swim', cssMin: 'swim', cssSec: 'swim', hr: 'hr', hrMax: 'hr', hrRest: 'hr' };
+const TOGGLES = ['sport', 'method', 'rpe', 'loading', 'sex'];
 const STORAGE_KEY = 'fuel2run.v2';
+const SAVED_FIELDS = [...FIELDS, ...Object.keys(TRI_FIELDS), ...Object.keys(SWEAT_FIELDS), ...PRODUCTS.map((k) => 'p-' + k)];
 const RANK = { ok: 0, tight: 1, low: 2 };
 
 /* ---------- Text helpers ---------- */
@@ -839,32 +1350,130 @@ function applyStaticTexts() {
 
 function fillStaticIcons() {
   document.querySelectorAll('[data-icon]').forEach((el) => {
-    el.outerHTML = icon(el.dataset.icon);
+    const extra = [...el.classList].filter((c) => c !== 'icon').join(' ');
+    el.outerHTML = icon(el.dataset.icon, extra);
   });
 }
 
 /* ---------- Reading inputs ---------- */
 function fieldUnused(id) {
-  return (id === 'distance' && !DISTANCE_SPORTS.includes(state.sport))
-    || (id === 'power' && !POWER_SPORTS.includes(state.sport));
+  if (FIELD_METHOD[id] === undefined) return false;
+  return state.sport === 'triathlon' || FIELD_METHOD[id] !== state.method;
+}
+
+function triUsesHr() {
+  return TRI_SEGMENTS.some((seg) => state.tri[seg].method === 'hr');
+}
+
+function triFieldUnused(id) {
+  const f = TRI_FIELDS[id];
+  if (f.method) return state.tri[f.seg].method !== f.method;
+  if (f.hrOnly) return !triUsesHr();
+  return false;
+}
+
+// Generic field check: value, or null (unused / optional empty); pushes an error when out of range
+function checkField(id, limitKey, opts, label, errors) {
+  const el = $(id);
+  const raw = el.value.trim().replace(',', '.');
+  if (opts.unused || (raw === '' && opts.optional)) {
+    el.setAttribute('aria-invalid', 'false');
+    return null;
+  }
+  const value = raw === '' && opts.zero ? 0 : Number(raw);
+  const [min, max] = RULES.limits[limitKey];
+  const bad = (raw === '' && !opts.zero) || !Number.isFinite(value) || value < min || value > max;
+  el.setAttribute('aria-invalid', bad ? 'true' : 'false');
+  if (bad) errors.push(t('err_range', { field: label, min: num(min), max: num(max) }));
+  return value;
+}
+
+// F19 – triathlon segments
+function readTri(errors) {
+  const T = RULES.triathlon;
+  const tri = { t1: 0, t2: 0, hrMax: null, hrRest: null };
+  TRI_SEGMENTS.forEach((seg) => { tri[seg] = { method: state.tri[seg].method, rpe: state.tri[seg].rpe }; });
+  Object.keys(TRI_FIELDS).forEach((id) => {
+    const f = TRI_FIELDS[id];
+    const label = f.seg ? `${t('seg_' + f.seg)} – ${t(f.label)}` : t(f.label);
+    let value = checkField(id, f.limit, { unused: triFieldUnused(id), optional: f.optional, zero: f.zero }, label, errors);
+    if (value === null && f.key === 'dplus') value = 0;
+    if (f.seg) tri[f.seg][f.key] = value;
+    else tri[f.key] = value;
+  });
+  if (errors.length) return tri;
+
+  TRI_SEGMENTS.forEach((seg) => {
+    const s = tri[seg];
+    s.hours = s.h + s.m / 60;
+    const fail = (msg, id) => { if (!errors.length) { errors.push(msg); $(id).setAttribute('aria-invalid', 'true'); } };
+    if (s.h * 60 + s.m < T.minSegmentMinutes) {
+      fail(t('err_seg_duration', { seg: t('seg_' + seg), min: T.minSegmentMinutes }), `t-${seg}-m`);
+    } else if (s.method === 'pace') {
+      const kmh = effortKm(s.distance, s.dplus) / s.hours;
+      if (kmh > RULES.runningCost.maxKmh) fail(t('err_speed', { kmh: num(kmh, 1), max: RULES.runningCost.maxKmh }), 't-run-dist');
+    } else if (s.method === 'swim' && s.cssMin * 60 + s.cssSec < 30) {
+      fail(t('err_range', { field: `${t('seg_swim')} – ${t('css')}`, min: '0:30', max: '5:59' }), 't-swim-cssMin');
+    } else if (s.method === 'hr') {
+      const max = tri.hrMax === null ? hrMaxEstimate(Number($('age').value) || 35, T.sport[seg]) : tri.hrMax;
+      const rest = tri.hrRest === null ? RULES.hr.restDefault : tri.hrRest;
+      if (s.hr <= rest || s.hr > max || max <= rest) fail(`${t('seg_' + seg)} – ${t('err_hr', { rest: num(rest), max: num(max) })}`, `t-${seg}-hr`);
+    }
+  });
+  return tri;
+}
+
+// F22 – sweat test: all empty → null (not used); otherwise every field is needed (water drunk: empty = 0)
+function readSweat(errors) {
+  const ids = Object.keys(SWEAT_FIELDS);
+  const raws = ids.map((id) => $(id).value.trim());
+  ids.forEach((id) => $(id).setAttribute('aria-invalid', 'false'));
+  if (raws.every((r) => r === '')) return null;
+  const local = [];
+  const v = {};
+  ids.forEach((id) => {
+    v[id] = checkField(id, SWEAT_FIELDS[id], { zero: id === 'sweatDrank' }, t(id === 'sweatTemp' ? 'sweat_temp' : 'sweat_' + id.slice(5).toLowerCase()), local);
+  });
+  if (local.length) {
+    errors.push(t('err_sweat'));
+    return null;
+  }
+  const test = { before: v.sweatBefore, after: v.sweatAfter, drank: v.sweatDrank, minutes: v.sweatMin, temp: v.sweatTemp };
+  const rate = sweatRateFor(test).rate;
+  if (rate <= 0 || rate > RULES.sweat.maxRate) {
+    errors.push(t('err_sweat_rate', { rate: num(rate, 2), max: RULES.sweat.maxRate }));
+    $('sweatAfter').setAttribute('aria-invalid', 'true');
+    return null;
+  }
+  return test;
+}
+
+// Raw number from a field (comma accepted), NaN if empty
+function fieldNumber(id) {
+  const raw = $(id).value.trim().replace(',', '.');
+  return raw === '' ? NaN : Number(raw);
 }
 
 function readInputs() {
   const values = {};
   const errors = [];
-  const labels = { hours: 'duration', minutes: 'duration', temp: 'temp', distance: 'distance', power: 'power', weight: 'weight', age: 'age', vo2max: 'vo2max', planned: 'planned' };
+  const labels = {
+    hours: 'duration', minutes: 'duration', temp: 'temp', distance: 'distance', dplus: 'dplus', power: 'power',
+    swimDist: 'swim_dist', cssMin: 'css', cssSec: 'css', hr: 'hr_avg', hrMax: 'hr_max', hrRest: 'hr_rest',
+    weight: 'weight', age: 'age', vo2max: 'vo2max', planned: 'planned',
+  };
 
   FIELDS.forEach((id) => {
     const el = $(id);
     const raw = el.value.trim().replace(',', '.');
-    if ((raw === '' && OPTIONAL.includes(id)) || fieldUnused(id)) {
+    if (fieldUnused(id) || (raw === '' && OPTIONAL.includes(id))) {
       el.setAttribute('aria-invalid', 'false');
-      values[id] = null;
+      values[id] = id === 'dplus' ? 0 : null;
       return;
     }
-    const value = raw === '' && (id === 'hours' || id === 'minutes') ? 0 : Number(raw);
+    const value = raw === '' && ZERO_IF_EMPTY.includes(id) ? 0 : Number(raw);
     const [min, max] = RULES.limits[id];
-    const bad = (raw === '' && id !== 'hours' && id !== 'minutes') || !Number.isFinite(value) || value < min || value > max;
+    const bad = (raw === '' && !ZERO_IF_EMPTY.includes(id)) || !Number.isFinite(value) || value < min || value > max;
     el.setAttribute('aria-invalid', bad ? 'true' : 'false');
     if (bad) errors.push(t('err_range', { field: t(labels[id]), min: num(min), max: num(max) }));
     values[id] = value;
@@ -876,11 +1485,28 @@ function readInputs() {
     $('minutes').setAttribute('aria-invalid', 'true');
   }
 
-  if (!errors.length && values.distance !== null) {
-    const kmh = values.distance / (values.hours + values.minutes / 60);
+  const tri = state.sport === 'triathlon' ? readTri(errors) : null;
+  const sweat = readSweat(errors);
+
+  if (!errors.length && !tri && state.method === 'pace') {
+    const kmh = effortKm(values.distance, values.dplus) / (values.hours + values.minutes / 60);
     if (kmh > RULES.runningCost.maxKmh) {
       errors.push(t('err_speed', { kmh: num(kmh, 1), max: RULES.runningCost.maxKmh }));
       $('distance').setAttribute('aria-invalid', 'true');
+    }
+  }
+
+  if (!errors.length && !tri && state.method === 'swim' && values.cssMin * 60 + values.cssSec < 30) {
+    errors.push(t('err_range', { field: t('css'), min: '0:30', max: '5:59' }));
+    $('cssMin').setAttribute('aria-invalid', 'true');
+  }
+
+  if (!errors.length && !tri && state.method === 'hr') {
+    const max = values.hrMax === null ? hrMaxEstimate(values.age, state.sport) : values.hrMax;
+    const rest = values.hrRest === null ? RULES.hr.restDefault : values.hrRest;
+    if (values.hr <= rest || values.hr > max || max <= rest) {
+      errors.push(t('err_hr', { rest: num(rest), max: num(max) }));
+      $('hr').setAttribute('aria-invalid', 'true');
     }
   }
 
@@ -888,11 +1514,18 @@ function readInputs() {
     errors,
     inp: {
       sport: state.sport,
-      intensity: state.intensity,
-      level: state.level,
+      method: state.method,
+      rpe: state.rpe,
       sex: state.sex,
       distance: values.distance,
+      dplus: values.dplus,
       power: values.power,
+      swimDist: values.swimDist,
+      cssMin: values.cssMin,
+      cssSec: values.cssSec,
+      hr: values.hr,
+      hrMax: values.hrMax,
+      hrRest: values.hrRest,
       loading: state.loading === 'yes',
       hours: values.hours,
       minutes: values.minutes,
@@ -902,8 +1535,25 @@ function readInputs() {
       vo2max: values.vo2max,
       planned: values.planned,
       hyp: { ...state.hyp },
+      tri,
+      sweat,
     },
   };
+}
+
+// F21 – products ticked, with their grams per unit (null = not used or invalid)
+function readProducts() {
+  const [min, max] = RULES.limits.productGrams;
+  const out = {};
+  PRODUCTS.forEach((k) => {
+    const used = $('use-' + k).checked;
+    const g = fieldNumber('p-' + k);
+    const ok = Number.isFinite(g) && g >= min && g <= max;
+    $('p-' + k).setAttribute('aria-invalid', String(used && !ok));
+    $('p-' + k).disabled = !used;
+    out[k] = used && ok ? g : null;
+  });
+  return out;
 }
 
 /* ---------- Form helpers: planned carbs (R7), VO2max hint, optional rows ---------- */
@@ -914,6 +1564,8 @@ function currentHours() {
 }
 
 function syncPlanned() {
+  syncMethod(); // first: a triathlon fills the target time from its segments
+  syncSweat();
   const rec = recommendedIntake(currentHours());
   if (!state.plannedTouched) $('planned').value = rec;
   $('planned-hint').textContent = t('rec_hint', { rec });
@@ -926,17 +1578,231 @@ function syncPlanned() {
   const estimate = ageEstimate * RULES.sex.vo2Factor[state.sex];
   $('vo2max').placeholder = num(estimate, 0);
   $('vo2max-hint').textContent = t('vo2_hint', {
-    est: num(estimate, 0), basis: t(state.sex === 'none' ? 'basis_age' : 'basis_age_sex'),
+    est: num(estimate, 0), basis: t('basis_age_sex'),
+  });
+}
+
+// R2 – effort methods offered for the sport, the matching panel, and live hints
+function syncMethod() {
+  const tri = state.sport === 'triathlon';
+  $('method-field').hidden = tri;
+  $('tri-panel').hidden = !tri;
+  $('hours').readOnly = tri;
+  $('minutes').readOnly = tri;
+  if (tri) {
+    document.querySelectorAll('.metric[data-method]').forEach((el) => { el.hidden = true; });
+    syncTri();
+    return;
+  }
+  const allowed = RULES.methods[state.sport];
+  if (!allowed.includes(state.method)) state.method = allowed[0];
+  document.querySelectorAll('.pill-toggle[data-name="method"] button').forEach((b) => {
+    b.hidden = !allowed.includes(b.dataset.value);
+    b.setAttribute('aria-pressed', String(b.dataset.value === state.method));
+  });
+  document.querySelectorAll('.metric[data-method]').forEach((el) => {
+    el.hidden = el.dataset.method !== state.method;
   });
 
-  // Distance (running) or power (cycling): when filled, replaces intensity and level (R2)
-  const distanceOn = DISTANCE_SPORTS.includes(state.sport);
-  const powerOn = POWER_SPORTS.includes(state.sport);
-  $('distance-row').hidden = !distanceOn;
-  $('power-row').hidden = !powerOn;
-  const measured = (distanceOn && $('distance').value.trim() !== '') || (powerOn && $('power').value.trim() !== '');
-  $('intensity-field').classList.toggle('is-ignored', measured);
-  $('level-field').classList.toggle('is-ignored', measured);
+  const hours = currentHours();
+  const ok = (x) => Number.isFinite(x) && x > 0;
+
+  // Pace: min/km and effort-km
+  const km = fieldNumber('distance');
+  const dplus = fieldNumber('dplus') || 0;
+  let paceHint = '';
+  if (ok(km) && ok(hours)) {
+    const kmE = effortKm(km, dplus);
+    paceHint = t('pace_live', {
+      pace: paceText((hours * 3600) / km),
+      extra: dplus > 0 ? t('pace_live_effort', { kmE: numUpTo(kmE, 1) }) : '',
+    });
+  }
+  $('pace-hint').textContent = paceHint;
+
+  // Power: W/kg
+  const watts = fieldNumber('power');
+  const kg = fieldNumber('weight');
+  $('power-hint').textContent = ok(watts) && ok(kg) ? t('power_live', { wkg: num(watts / kg, 1) }) : '';
+
+  // Swim: pace per 100 m vs CSS
+  const metres = fieldNumber('swimDist');
+  const css = (fieldNumber('cssMin') || 0) * 60 + (fieldNumber('cssSec') || 0);
+  let swimHint = '';
+  if (ok(metres) && ok(hours) && css > 0) {
+    const pace100 = (hours * 3600) / (metres / 100);
+    swimHint = t('swim_live', { pace: paceText(pace100), pct: pct(css / pace100) });
+  }
+  $('swim-hint').textContent = swimHint;
+
+  // Heart rate: estimated max and reserve
+  const age = fieldNumber('age');
+  const hrMax = ok(fieldNumber('hrMax')) ? fieldNumber('hrMax') : hrMaxEstimate(ok(age) ? age : 35, state.sport);
+  const hrRest = ok(fieldNumber('hrRest')) ? fieldNumber('hrRest') : RULES.hr.restDefault;
+  const hr = fieldNumber('hr');
+  $('hrMax').placeholder = num(hrMaxEstimate(ok(age) ? age : 35, state.sport));
+  $('hrRest').placeholder = num(RULES.hr.restDefault);
+  $('hr-hint').textContent = t('hr_live', {
+    max: num(hrMax), rest: num(hrRest), swim: state.sport === 'swimming' ? t('hr_swim') : '',
+    pct: ok(hr) && hrMax > hrRest ? pct((hr - hrRest) / (hrMax - hrRest)) : '–',
+  });
+
+  // Perceived effort: share of race pace for this duration
+  const E = state.hyp.E === null ? RULES.pace.defaultE : state.hyp.E;
+  const race = raceFraction(Math.max(hours, 1 / 6), E);
+  const k = RULES.rpe[state.rpe];
+  $('rpe-hint').textContent = t('rpe_hint', { k: pct(k), race: pct(race), frac: pct(race * k) });
+}
+
+/* ---------- F19 – Triathlon panel ---------- */
+function buildTriPanel() {
+  const input = (id, extra = '') => {
+    const f = TRI_FIELDS[id];
+    const [min, max] = RULES.limits[f.limit];
+    const step = f.key === 'distance' ? '0.1' : f.key === 'swimDist' ? '100' : f.key === 'm' ? '5' : '1';
+    return `<input id="${id}" type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${f.def}" ${extra}>`;
+  };
+  const field = (id, cls = '') => `<div class="field ${cls}"><label class="label" for="${id}" data-i18n="${TRI_FIELDS[id].label}"></label>${input(id)}</div>`;
+  const time = (seg) => `<div class="field"><label class="label" for="t-${seg}-h" data-i18n="seg_time"></label>
+      <div class="duo">${input(`t-${seg}-h`)}<span class="unit">h</span>${input(`t-${seg}-m`, 'data-i18n-label="minutes_label"')}<span class="unit">min</span></div></div>`;
+  const methods = (seg) => `<div class="field"><span class="label" data-i18n="method"></span>
+      <div class="pill-toggle" data-tri="${seg}" role="group" data-i18n-label="method">
+      ${RULES.methods[RULES.triathlon.sport[seg]].map((m) => `<button type="button" data-value="${m}" aria-pressed="false" data-i18n="m_${m === 'swim' ? 'swim_short' : m}"></button>`).join('')}
+      </div></div>`;
+  const panel = (seg, method, inner) => `<div class="row seg-metric" data-seg="${seg}" data-method="${method}" hidden>${inner}</div>`;
+  const hr = (seg) => panel(seg, 'hr', field(`t-${seg}-hr`));
+  const rpe = (seg) => `<div class="field seg-metric" data-seg="${seg}" data-method="rpe" hidden>
+      <div class="pill-toggle rpe" data-tri-rpe="${seg}" role="group" data-i18n-label="rpe">
+      ${Object.keys(RULES.rpe).map((k) => `<button type="button" data-value="${k}" aria-pressed="false" data-i18n="${k === 'rpe5' ? 'rpe5_short' : k}"></button>`).join('')}
+      </div></div>`;
+  const css = `<div class="field span-2"><label class="label" for="t-swim-cssMin" data-i18n="css"></label>
+      <div class="duo">${input('t-swim-cssMin')}<span class="unit">min</span>${input('t-swim-cssSec', 'data-i18n-label="seconds_label"')}<span class="unit">s</span></div></div>`;
+  const seg = (key, iconName, metrics) => `
+    <fieldset class="seg" data-seg="${key}">
+      <legend>${icon(iconName)}<span data-i18n="seg_${key}"></span></legend>
+      <div class="seg-top">${time(key)}${methods(key)}</div>
+      ${metrics}${hr(key)}${rpe(key)}
+      <p class="hint seg-hint" id="t-${key}-hint"></p>
+    </fieldset>`;
+
+  $('tri-panel').innerHTML = `
+    <p class="hint" data-i18n="tri_help"></p>
+    ${seg('swim', 'swimming', panel('swim', 'swim', field('t-swim-dist') + css))}
+    ${seg('bike', 'cycling', panel('bike', 'power', field('t-bike-power')))}
+    ${seg('run', 'running', panel('run', 'pace', field('t-run-dist') + field('t-run-dplus')))}
+    <div class="tri-trans">${field('t-t1')}${field('t-t2')}</div>
+    <div class="tri-trans" id="t-hr-opts" hidden>${field('t-hrMax')}${field('t-hrRest')}</div>
+    <p class="hint" data-i18n="tri_trans_help"></p>
+    <p class="hint tri-total" id="tri-total"></p>`;
+}
+
+// Segment hours read live from the fields (for hints and the total)
+function triSegHours(seg) {
+  return (fieldNumber(`t-${seg}-h`) || 0) + (fieldNumber(`t-${seg}-m`) || 0) / 60;
+}
+
+function syncTri() {
+  const T = RULES.triathlon;
+  const ok = (x) => Number.isFinite(x) && x > 0;
+  document.querySelectorAll('#tri-panel [data-tri]').forEach((g) => {
+    g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === state.tri[g.dataset.tri].method)));
+  });
+  document.querySelectorAll('#tri-panel [data-tri-rpe]').forEach((g) => {
+    g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === state.tri[g.dataset.triRpe].rpe)));
+  });
+  document.querySelectorAll('#tri-panel .seg-metric').forEach((el) => {
+    el.hidden = el.dataset.method !== state.tri[el.dataset.seg].method;
+  });
+  $('t-hr-opts').hidden = !triUsesHr();
+
+  // Total time → target time field (read-only for a triathlon)
+  const trans = ((fieldNumber('t-t1') || 0) + (fieldNumber('t-t2') || 0)) / 60;
+  const total = TRI_SEGMENTS.reduce((sum, seg) => sum + triSegHours(seg), 0) + trans;
+  const minutes = Math.round(total * 60);
+  $('hours').value = String(Math.floor(minutes / 60));
+  $('minutes').value = String(minutes % 60);
+  $('tri-total').textContent = t('tri_total', {
+    dur: duration(total), parts: TRI_SEGMENTS.map((seg) => `${t('seg_' + seg)} ${clock(triSegHours(seg))}`).join(' + '),
+    trans: num(Math.round(trans * 60)),
+  });
+
+  // Live hints per segment
+  const age = ok(fieldNumber('age')) ? fieldNumber('age') : 35;
+  const kg = fieldNumber('weight');
+  const E = state.hyp.E === null ? RULES.pace.defaultE : state.hyp.E;
+  const race = raceFraction(Math.max(total, 1 / 6), E);
+  TRI_SEGMENTS.forEach((seg) => {
+    const s = state.tri[seg];
+    const h = triSegHours(seg);
+    let text = '';
+    if (s.method === 'swim') {
+      const metres = fieldNumber('t-swim-dist');
+      const cssSec = (fieldNumber('t-swim-cssMin') || 0) * 60 + (fieldNumber('t-swim-cssSec') || 0);
+      if (ok(metres) && ok(h) && cssSec > 0) {
+        const pace100 = (h * 3600) / (metres / 100);
+        text = t('swim_live', { pace: paceText(pace100), pct: pct(cssSec / pace100) });
+      }
+    } else if (s.method === 'power') {
+      const watts = fieldNumber('t-bike-power');
+      if (ok(watts) && ok(kg)) text = t('power_live', { wkg: num(watts / kg, 1) });
+    } else if (s.method === 'pace') {
+      const km = fieldNumber('t-run-dist');
+      const dplus = fieldNumber('t-run-dplus') || 0;
+      if (ok(km) && ok(h)) {
+        text = t('pace_live', {
+          pace: paceText((h * 3600) / km),
+          extra: dplus > 0 ? t('pace_live_effort', { kmE: numUpTo(effortKm(km, dplus), 1) }) : '',
+        });
+      }
+    } else if (s.method === 'hr') {
+      const max = ok(fieldNumber('t-hrMax')) ? fieldNumber('t-hrMax') : hrMaxEstimate(age, T.sport[seg]);
+      const rest = ok(fieldNumber('t-hrRest')) ? fieldNumber('t-hrRest') : RULES.hr.restDefault;
+      const hr = fieldNumber(`t-${seg}-hr`);
+      text = t('tri_hr_live', { max: num(max), pct: ok(hr) && max > rest ? pct((hr - rest) / (max - rest)) : '–' });
+    } else {
+      const k = RULES.rpe[s.rpe];
+      text = t('tri_rpe_live', { k: pct(k), race: pct(race), frac: pct(race * k) });
+    }
+    $(`t-${seg}-hint`).textContent = text;
+  });
+  $('t-hrMax').placeholder = num(hrMaxEstimate(age, 'running'));
+  $('t-hrRest').placeholder = num(RULES.hr.restDefault);
+}
+
+/* ---------- F22 – Sweat test hint ---------- */
+function syncSweat() {
+  const hint = $('sweat-hint');
+  hint.classList.remove('warn');
+  const ids = Object.keys(SWEAT_FIELDS);
+  const filled = ids.filter((id) => $(id).value.trim() !== '');
+  $('sweat-clear').hidden = filled.length === 0;
+  if (!filled.length) {
+    hint.textContent = '';
+    return;
+  }
+  const v = {};
+  ids.forEach((id) => { v[id] = fieldNumber(id); });
+  if (!Number.isFinite(v.sweatDrank)) v.sweatDrank = 0;
+  const complete = ['sweatBefore', 'sweatAfter', 'sweatMin', 'sweatTemp'].every((id) => Number.isFinite(v[id])) && v.sweatMin > 0 && v.sweatBefore > 0;
+  if (!complete) {
+    hint.textContent = t('sweat_incomplete');
+    return;
+  }
+  const test = { before: v.sweatBefore, after: v.sweatAfter, drank: v.sweatDrank, minutes: v.sweatMin, temp: v.sweatTemp };
+  const s = sweatRateFor(test);
+  if (s.rate <= 0 || s.rate > RULES.sweat.maxRate) {
+    hint.classList.add('warn');
+    hint.textContent = t('err_sweat_rate', { rate: num(s.rate, 2), max: RULES.sweat.maxRate });
+    return;
+  }
+  const raceTemp = Number.isFinite(fieldNumber('temp')) ? fieldNumber('temp') : test.temp;
+  const hyd = hydrationFromSweat(test, raceTemp);
+  const warn = s.lossShare > RULES.sweat.warnLossShare;
+  if (warn) hint.classList.add('warn');
+  hint.textContent = t('sweat_live', {
+    rate: num(s.rate, 2), loss: numUpTo(s.lossShare * 100, 1), warn: warn ? t('sweat_warn') : '',
+    temp: numUpTo(raceTemp, 1), atRace: num(Math.round(hyd.atRace / 10) * 10), ml: num(Math.round(hyd.mlPerHour / 10) * 10),
+  });
 }
 
 /* ---------- Rendering ---------- */
@@ -949,19 +1815,56 @@ function paceText(secPerKm) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function summaryLine(r, inp) {
-  const parts = [t('sport_' + inp.sport)];
-  const m = r.measured;
-  if (m && m.mode === 'pace') {
-    parts.push(duration(r.hours), t('sum_pace', { km: numUpTo(inp.distance, 3), pace: paceText(m.secPerKm) }));
-  } else if (m && m.mode === 'power') {
-    parts.push(duration(r.hours), t('sum_power', { w: num(m.watts), wkg: num(m.wPerKg, 1) }));
-  } else {
-    parts.push(t('int_' + inp.intensity), t('lvl_' + inp.level), duration(r.hours));
+// Short text of an effort measure (summary line, triathlon segments)
+function effortText(e) {
+  if (e.mode === 'pace') {
+    return t('sum_pace', {
+      km: numUpTo(e.km, 3), pace: paceText(e.secPerKm),
+      dplus: e.dplus > 0 ? t('sum_dplus', { m: num(e.dplus) }) : '',
+    });
   }
-  if (inp.sex !== 'none') parts.push(t('sex_' + inp.sex));
-  parts.push(`${numUpTo(inp.temp, 1)} °C`, t('sum_fraction', { pct: pct(r.fraction) }));
+  if (e.mode === 'power') return t('sum_power', { w: num(e.watts), wkg: num(e.wPerKg, 1) });
+  if (e.mode === 'swim') return t('sum_swim', { m: num(e.swimDist), pace: paceText(e.paceSec), css: paceText(e.cssSec) });
+  if (e.mode === 'hr') return t('sum_hr', { hr: num(e.hr), pct: pct(e.reserve) });
+  return t('sum_rpe', { level: t(e.rpe) });
+}
+
+function phaseName(key) {
+  return key === 'all' ? '' : t('seg_' + key);
+}
+
+function summaryLine(r, inp) {
+  const parts = [t('sport_' + inp.sport), duration(r.hours)];
+  if (!r.tri) parts.push(effortText(r.effort));
+  parts.push(t('sex_' + inp.sex));
+  parts.push(`${numUpTo(inp.temp, 1)} °C`, t(r.tri ? 'sum_fraction_avg' : 'sum_fraction', { pct: pct(r.fraction) }));
   return parts.join(' · ');
+}
+
+// F19 – one row per triathlon segment (and transition)
+function segTable(r) {
+  const rows = r.phases.map((ph) => {
+    const b = r.byPhase[ph.key];
+    const len = ph.to - ph.from;
+    const trans = !ph.effort;
+    const what = trans ? t('tri_trans_effort') : effortText(ph.effort);
+    return `<tr class="${trans ? 'trans' : ''}">
+      <td><b>${phaseName(ph.key)}</b><span class="muted">${what}</span></td>
+      <td>${clock(len)}</td>
+      <td>${pct(ph.fraction)}</td>
+      <td>${num(b.kcal / len)}</td>
+      <td>${num(b.burned / len)}</td>
+    </tr>`;
+  }).join('');
+  return `
+    <div class="range">
+      <h3>${t('seg_title')}</h3>
+      <div class="table-wrap"><table class="seg-table">
+        <thead><tr><th></th><th>${t('seg_th_time')}</th><th>${t('seg_th_vo2')}</th><th>kcal/h</th><th>${t('seg_th_carbs')}</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="hint">${t('seg_note', { eat: duration(r.eatHours) })}</p>
+    </div>`;
 }
 
 // F17 – low / central / high table
@@ -1001,6 +1904,7 @@ function renderSummary(r, inp) {
       <li>${icon('clock')}<span><b>${num(r.carbPerHour)}</b> g/h</span></li>
       <li class="c-${s}">${icon(s)}<span><b>${pct(r.ratio)}</b> ${t('sum_final')}</span></li>
     </ul>
+    ${r.tri ? segTable(r) : ''}
     ${rangeTable(r)}`;
 }
 
@@ -1039,13 +1943,17 @@ function renderPlan(r, inp) {
       </ul>`;
 
   const recNote = inp.planned !== r.recommended ? ` <span class="muted">${t('plan_rec', { rec: r.recommended })}</span>` : '';
-  const eat = inp.planned > 0
-    ? t('plan_eat', { gph: num(inp.planned), total: num(inp.planned * r.hours) })
-    : t('plan_eat_none');
+  let eat = t('plan_eat_none');
+  if (inp.planned > 0) {
+    eat = r.tri
+      ? t('plan_eat_tri', { gph: num(inp.planned), eat: duration(r.eatHours), total: num(inp.planned * r.eatHours) })
+      : t('plan_eat', { gph: num(inp.planned), total: num(inp.planned * r.hours) });
+  }
   const ml = num(Math.round(r.hydration.mlPerHour / 10) * 10);
-  const drink = r.hours < RULES.hydration.thirstUnderHours
+  let drink = r.hours < RULES.hydration.thirstUnderHours
     ? t('plan_drink_thirst', { ml })
-    : t('plan_drink', { ml, total: num((r.hydration.mlPerHour * r.hours) / 1000, 1) });
+    : t(r.tri ? 'plan_drink_tri' : 'plan_drink', { ml, total: num((r.hydration.mlPerHour * r.eatHours) / 1000, 1) });
+  if (r.hydration.fromSweat) drink += ` <span class="muted">${t('plan_drink_sweat')}</span>`;
   const sodium = r.sodium.needed
     ? `<span>${t('plan_sodium', { mg: num(r.sodium.mgPerHour), total: num(Math.round(r.sodium.total / 50) * 50) })}</span>`
     : `<span class="muted">${t('plan_sodium_none')}</span>`;
@@ -1106,8 +2014,10 @@ function renderTimeline(r, inp) {
   const body = r.sim.rows.map((row, i) => {
     const st = statusFor(row.end / startTotal);
     const width = Math.max(0, Math.min(100, (row.end / startTotal) * 100));
+    const step = r.burn.steps[i];
+    const tag = r.tri && step.seg ? `<span class="seg-tag">${phaseName(step.seg)}</span>` : '';
     return `<tr class="${i === last ? 'final ' + st : ''}">
-      <td>${clock(row.from)}–${clock(row.to)}</td>
+      <td>${clock(row.from)}–${clock(row.to)}${tag}</td>
       <td>${num(row.start)}</td>
       <td class="minus">−${num(row.burned, dec)}</td>
       <td class="plus">+${num(row.eaten, dec)}</td>
@@ -1115,7 +2025,8 @@ function renderTimeline(r, inp) {
     </tr>`;
   }).join('');
 
-  const sub = r.sim.step < 1 ? t('tl_sub_short') : t('tl_sub_long');
+  let sub = r.sim.step < 1 ? t('tl_sub_short') : t('tl_sub_long');
+  if (r.tri) sub += ' ' + t('tl_sub_tri');
   $('tl-head').innerHTML = `
     <div class="card-head"><h2>${icon('trend')}${t('tl_title')}</h2>${badge(r.status)}</div>
     <p class="sub">${sub}</p>`;
@@ -1159,7 +2070,7 @@ function renderChart(r) {
   const W = Math.max(280, Math.round(box.clientWidth) || 600);
   const narrow = W < 480;
   const H = narrow ? 210 : 250;
-  const m = { l: 50, r: narrow ? 46 : 60, t: 16, b: 26 };
+  const m = { l: 50, r: narrow ? 46 : 60, t: r.tri ? 26 : 16, b: 26 };
   const iw = W - m.l - m.r;
   const ih = H - m.t - m.b;
 
@@ -1195,6 +2106,18 @@ function renderChart(r) {
     const label = xStep < 1 ? clock(h) : `${num(h)} h`;
     const anchor = h === 0 ? 'start' : 'middle';
     svg += `<text class="tick" x="${f(x(h))}" y="${H - 8}" text-anchor="${anchor}">${label}</text>`;
+  }
+
+  // F19 – triathlon segments: dashed boundaries + names above the plot
+  if (r.tri) {
+    r.phases.filter((ph) => ph.effort).forEach((ph, i) => {
+      const x0 = x(ph.from);
+      const x1 = x(ph.to);
+      if (i > 0) svg += `<line class="seg-line" x1="${f(x0)}" x2="${f(x0)}" y1="${m.t - 4}" y2="${m.t + ih}"/>`;
+      const full = phaseName(ph.key);
+      const label = (x1 - x0) < full.length * 7.5 + 6 ? t('seg_' + ph.key + '_short') : full;
+      svg += `<text class="seg-label" x="${f((x0 + x1) / 2)}" y="${m.t - 9}" text-anchor="middle">${label}</text>`;
+    });
   }
 
   // Range band (low → high) and central line
@@ -1241,8 +2164,9 @@ function renderChart(r) {
     dot.setAttribute('cy', f(y(p.g)));
     dot.setAttribute('visibility', 'visible');
     const st = statusFor(p.g / start);
+    const ph = r.tri ? r.phases.find((q) => p.t > q.from - 1e-9 && p.t <= q.to + 1e-9 && (p.t > 0 || q.from === 0)) : null;
     tip.innerHTML = `
-      <b>${clock(p.t)}</b>
+      <b>${clock(p.t)}${ph ? ` · ${phaseName(ph.key)}` : ''}</b>
       <span>${t('chart_central')}${t('colon')}<b>${num(p.g)} g</b> <span class="c-${st}">${icon(st)} ${pct(p.g / start)}</span></span>
       <span class="muted">${t('chart_range')}${t('colon')}${num(hi[i].g)}–${num(lo[i].g)} g</span>`;
     tip.hidden = false;
@@ -1268,11 +2192,18 @@ function buildAdvice(r, inp) {
   const items = [];
   const target = pct(RULES.alerts.okFrom);
   const base = { final: num(r.sim.final), pct: pct(r.ratio), target };
-  const m = r.measured;
-  if (m && m.tooFast) {
-    items.push({ kind: 'tight', icon: 'tight', text: t(m.mode === 'power' ? 'adv_too_strong' : 'adv_too_fast', {
+  const e = r.effort;
+  if (e.measured && e.tooFast) {
+    items.push({ kind: 'tight', icon: 'tight', text: t('adv_too_fast', {
       pct: pct(r.fraction), dur: duration(r.hours), ceiling: pct(r.ceilingF),
     }) });
+  }
+  if (r.tri) {
+    r.phases.filter((ph) => ph.effort && ph.effort.measured && ph.effort.tooFast).forEach((ph) => {
+      items.push({ kind: 'tight', icon: 'tight', text: t('adv_too_fast_seg', {
+        seg: phaseName(ph.key), pct: pct(ph.fraction), dur: duration(r.hours), ceiling: pct(r.ceilingF),
+      }) });
+    });
   }
 
   items.push({ kind: r.status, icon: r.status, text: t('adv_' + r.status, base) });
@@ -1287,14 +2218,32 @@ function buildAdvice(r, inp) {
     lo: num(r.low.carbPerHour), hi: num(r.high.carbPerHour), fHigh: pct(r.high.ratio), fLow: pct(r.low.ratio),
   }) });
 
-  if (m && !m.tooFast && m.mode === 'pace') {
-    items.push({ kind: 'info', icon: 'running', text: t('adv_pace', {
-      pace: paceText(m.secPerKm), pct: pct(r.fraction), E: num(m.impliedE, 1),
-    }) });
+  // What the effort means, as an equivalent endurance index (only near race intensity: E up to 12)
+  if (e.measured && !e.tooFast && e.impliedE > 0 && e.impliedE <= RULES.hypotheses.E[1]) {
+    let what;
+    let ic;
+    if (e.mode === 'pace') {
+      what = e.dplus > 0
+        ? t('what_pace_climb', { pace: paceText(e.secPerKm), paceE: paceText(e.secPerKmEffort) })
+        : t('what_pace', { pace: paceText(e.secPerKm) });
+      ic = inp.sport === 'trail' ? 'trail' : 'running';
+    } else if (e.mode === 'power') {
+      what = t('what_power', { w: num(e.watts), wkg: num(e.wPerKg, 1) });
+      ic = 'bolt';
+    } else if (e.mode === 'swim') {
+      what = t('what_swim', { pace: paceText(e.paceSec) });
+      ic = 'swimming';
+    } else {
+      what = t('what_hr', { hr: num(e.hr) });
+      ic = 'heart';
+    }
+    items.push({ kind: 'info', icon: ic, text: t('adv_effort', { what, pct: pct(r.fraction), E: num(e.impliedE, 1) }) });
   }
-  if (m && !m.tooFast && m.mode === 'power') {
-    items.push({ kind: 'info', icon: 'bolt', text: t('adv_power', {
-      w: num(m.watts), wkg: num(m.wPerKg, 1), pct: pct(r.fraction), E: num(m.impliedE, 1),
+
+  if (r.tri) {
+    const bike = r.phases.find((ph) => ph.key === 'bike');
+    items.push({ kind: 'info', icon: 'triathlon', text: t('adv_tri_eat', {
+      eat: duration(r.eatHours), start: bike ? clock(bike.from) : '',
     }) });
   }
 
@@ -1322,6 +2271,9 @@ function buildAdvice(r, inp) {
     items.push({ kind: 'tight', icon: 'tight', text: t('adv_gut', { max: RULES.intakeMax }) });
   }
   if (r.hot) items.push({ kind: 'info', icon: 'thermo', text: t('adv_heat') });
+  if (r.hydration.fromSweat && r.hydration.sweat.lossShare > RULES.sweat.warnLossShare) {
+    items.push({ kind: 'tight', icon: 'drop', text: t('adv_sweat_loss', { loss: numUpTo(r.hydration.sweat.lossShare * 100, 1) }) });
+  }
   if (r.hours < RULES.hydration.thirstUnderHours) items.push({ kind: 'info', icon: 'drop', text: t('adv_short') });
 
   return items;
@@ -1341,18 +2293,40 @@ function setSlider(id, value) {
 }
 
 function renderHyp(r) {
-  const e = r.effort;
   const adj = (k) => (state.hyp[k] !== null ? ` · ${t('hyp_adjusted')}` : '');
-  $('hyp-E-box').hidden = e.mode !== 'level';
-  $('hyp-runCost-box').hidden = e.mode !== 'pace';
-  $('hyp-bikeCost-box').hidden = e.mode !== 'power';
+  // The effort(s) each hypothesis acts on (several segments for a triathlon)
+  const efforts = r.phases.filter((ph) => ph.effort).map((ph) => ({ ...ph.effort, phFraction: ph.fraction, seg: phaseName(ph.key) }));
+  const find = (mode) => efforts.find((e) => e.mode === mode);
+  const eRpe = find('rpe');
+  const ePace = find('pace');
+  const ePower = find('power');
+  const eSwim = find('swim');
+  const show = {
+    E: Boolean(eRpe),
+    runCost: Boolean(ePace),
+    terrain: Boolean(ePace) && r.sport === 'trail',
+    bikeCost: Boolean(ePower),
+    cssFraction: Boolean(eSwim),
+  };
+  Object.keys(show).forEach((k) => { $(`hyp-${k}-box`).hidden = !show[k]; });
+  const f = (e) => (r.tri ? `${pct(e.phFraction)} (${e.seg})` : pct(r.fraction));
 
-  setSlider('hyp-E', e.E);
-  $('hyp-E-out').textContent = t('hyp_E_out', { E: numUpTo(e.E, 1), pct: pct(r.fraction) }) + adj('E');
-  setSlider('hyp-runCost', e.runCost);
-  $('hyp-runCost-out').textContent = t('hyp_cost_out', { cost: num(e.runCost, 3), pct: pct(r.fraction) }) + adj('runCost');
-  setSlider('hyp-bikeCost', e.bikeCost);
-  $('hyp-bikeCost-out').textContent = t('hyp_cost_out', { cost: num(e.bikeCost, 1), pct: pct(r.fraction) }) + adj('bikeCost');
+  setSlider('hyp-E', r.E);
+  $('hyp-E-out').textContent = t('hyp_E_out', { E: numUpTo(r.E, 1), pct: eRpe ? f(eRpe) : pct(r.fraction) }) + adj('E');
+  if (show.runCost) {
+    setSlider('hyp-runCost', ePace.runCost);
+    $('hyp-runCost-out').textContent = t('hyp_cost_out', { cost: num(ePace.runCost, 3), pct: f(ePace) }) + adj('runCost');
+    setSlider('hyp-terrain', ePace.terrain);
+    $('hyp-terrain-out').textContent = t('hyp_terrain_out', { t: num(ePace.terrain, 2), pct: f(ePace) }) + adj('terrain');
+  }
+  if (show.bikeCost) {
+    setSlider('hyp-bikeCost', ePower.cost);
+    $('hyp-bikeCost-out').textContent = t('hyp_cost_out', { cost: num(ePower.cost, 1), pct: f(ePower) }) + adj('bikeCost');
+  }
+  if (show.cssFraction) {
+    setSlider('hyp-cssFraction', eSwim.cssFraction);
+    $('hyp-cssFraction-out').textContent = t('hyp_css_out', { c: pct(eSwim.cssFraction), pct: f(eSwim) }) + adj('cssFraction');
+  }
   setSlider('hyp-carbOffset', r.hypOffset);
   $('hyp-carbOffset-out').textContent = t('hyp_carb_out', { pts: signedPts(r.hypOffset), share: pct(r.firstStep.share) }) + adj('carbOffset');
 
@@ -1371,62 +2345,104 @@ function renderHow(r, inp) {
 
   const pct1 = (x) => new Intl.NumberFormat(localeCode(), { style: 'percent', maximumFractionDigits: 1 }).format(x);
   const points = (x) => num(x * 100);
-  const m = r.measured;
+  const e = r.effort;
 
   // R1 – VO2max
   const v = R.vo2max;
   let r1;
   if (r.vo2.estimated) {
     r1 = t('r1_est', { ref: num(v.refValue), per: numUpTo(v.perYear), age: num(inp.age), refAge: v.refAge, base: numUpTo(r.vo2.ageEstimate, 1) });
-    if (inp.sex !== 'none') r1 += t('r1_sex', { f: num(r.vo2.sexFactor, 2), sex: t('sex_' + inp.sex), base: numUpTo(r.vo2.base, 1) });
+    r1 += t('r1_sex', { f: num(r.vo2.sexFactor, 2), sex: t('sex_' + inp.sex), base: numUpTo(r.vo2.base, 1) });
   } else {
     r1 = t('r1_user', { base: numUpTo(r.vo2.base, 1) });
   }
-  r1 += t('r1_sport', { f: num(r.vo2.factor, 2), sport: t('sport_' + inp.sport), value: numUpTo(r.vo2.value, 1) });
+  if (r.tri) {
+    r1 += t('r1_tri', {
+      list: r.phases.filter((ph) => ph.effort).map((ph) => `${phaseName(ph.key)} × ${num(ph.vo2.factor, 2)} = <b>${numUpTo(ph.vo2.value, 1)}</b>`).join(' · '),
+    });
+  } else {
+    r1 += t('r1_sport', { f: num(r.vo2.factor, 2), sport: t('sport_' + inp.sport), value: numUpTo(r.vo2.value, 1) });
+  }
   const r1ref = t('r1_ref', {
     list: Object.keys(v.sportFactor).map((s) => `${t('sport_' + s)} × ${num(v.sportFactor[s], 2)}`).join(' · '),
   }) + t('r1_sex_ref', {
     list: ['male', 'female'].map((s) => `${t('sex_' + s)} × ${num(R.sex.vo2Factor[s], 2)}`).join(' · '),
   });
 
-  // R2 – sustainable effort
+  // R2 – sustainable effort (one formula per triathlon segment)
   const p = R.pace;
   const levelsList = Object.keys(p.levels).map((l) => `${t('lvl_' + l)} E = ${p.levels[l]}`).join(' · ');
+  // e = effort; segHours = time of this effort; sport; vo2Value = VO2max for this sport
+  const r2For = (ef, segHours, sport, vo2Value) => {
+    const vo2max = numUpTo(vo2Value, 1);
+    const frac = pct1(ef.fraction);
+    let formula;
+    let ref;
+    if (ef.mode === 'pace') {
+      const rc = R.runningCost;
+      formula = t('r2_pace_formula', {
+        km: numUpTo(ef.km, 3), dur: duration(segHours), speed: num(ef.metresPerMin, 1), pace: paceText(ef.secPerKmEffort),
+        climb: ef.dplus > 0 ? t('r2_climb', { dplus: num(ef.dplus), per: R.climb.metresPerKm, kmE: numUpTo(ef.kmEffort, 2) }) : '',
+        cost: numUpTo(ef.cost, 3), rest: numUpTo(rc.restMl, 1),
+        terrain: ef.terrain !== 1 ? t('r2_terrain', { t: num(ef.terrain, 2) }) : '',
+        vo2: num(ef.vo2, 1), vo2max, frac,
+      });
+      ref = t('r2_pace_ref', {
+        run: numUpTo(rc.runMlPerKgPerMetre, 2), walk: numUpTo(rc.walkMlPerKgPerMetre, 2), rest: numUpTo(rc.restMl, 1),
+        kmh: num((rc.runFromMetresPerMin * 60) / 1000, 0), per: R.climb.metresPerKm,
+        road: num(R.terrain.running, 2), trail: num(R.terrain.trail, 2),
+      });
+    } else if (ef.mode === 'power') {
+      const cc = R.cyclingCost;
+      formula = t('r2_power_formula', {
+        w: num(ef.watts), kg: numUpTo(inp.weight, 1), wkg: num(ef.wPerKg, 2), cost: numUpTo(ef.cost, 1),
+        base: numUpTo(cc.baseMl, 1), vo2: num(ef.vo2, 1), vo2max, frac,
+      });
+      ref = t('r2_power_ref', { cost: numUpTo(cc.mlPerWatt, 1), base: numUpTo(cc.baseMl, 1) });
+    } else if (ef.mode === 'swim') {
+      formula = t('r2_swim_formula', {
+        pace: paceText(ef.paceSec), css: paceText(ef.cssSec), ratio: num(ef.speedRatio, 3), cssF: num(ef.cssFraction, 2), frac,
+      });
+      ref = t('r2_swim_ref', { cssF: pct(ef.cssFraction) });
+    } else if (ef.mode === 'hr') {
+      const hr = R.hr;
+      formula = t('r2_hr_formula', {
+        hr: num(ef.hr), rest: num(ef.hrRest), max: num(ef.hrMax), res: num(ef.reserve, 3), restShare: num(ef.restShare, 3), frac,
+      });
+      ref = t('r2_hr_ref', {
+        maxSrc: ef.hrMaxEstimated
+          ? t('hr_max_est', { a: hr.maxBase, b: numUpTo(hr.maxPerYear, 1), age: num(inp.age), swim: sport === 'swimming' ? t('hr_max_swim') : '', max: num(ef.hrMax) })
+          : t('hr_user', { v: num(ef.hrMax) }),
+        restSrc: ef.hrRestDefault ? t('hr_rest_def', { rest: hr.restDefault }) : t('hr_user', { v: num(ef.hrRest) }),
+        restMl: numUpTo(hr.restMl, 1), restShare: num(ef.restShare, 3),
+      });
+    } else {
+      formula = t('r2_rpe_formula', {
+        dur: duration(r.hours), E: numUpTo(r.E, 1), min: numUpTo(r.hours * 60, 0), ref: p.refMinutes,
+        race: pct1(r.raceF), k: num(ef.rpeFactor, 2), level: t(ef.rpe), frac,
+      });
+      ref = t('r2_rpe_ref', {
+        list: Object.keys(R.rpe).map((k) => `${t(k)} ${pct(R.rpe[k])}`).join(' · '),
+        E: numUpTo(r.E, 1), adj: ef.eAdjusted ? ` (${t('hyp_adjusted')})` : '', levels: levelsList,
+        marks: p.landmarksHours.map((h) => `${h} h → ${pct(raceFraction(h, r.E))}`).join(' · '),
+      });
+    }
+    if (ef.measured) {
+      ref += t('r2_check', { E: num(ef.impliedE, 1), ceilingE: p.ceilingIndex, ceiling: pct(r.ceilingF) });
+    }
+    return { formula, ref };
+  };
   let r2;
   let r2ref;
-  if (m && m.mode === 'pace') {
-    const rc = R.runningCost;
-    r2 = t('r2_pace_formula', {
-      km: numUpTo(inp.distance, 3), dur: duration(r.hours), speed: num(m.metresPerMin, 1), pace: paceText(m.secPerKm),
-      cost: numUpTo(m.cost, 3), rest: numUpTo(rc.restMl, 1), vo2: num(m.vo2, 1),
-      vo2max: numUpTo(r.vo2.value, 1), frac: pct1(r.fraction),
-    });
-    r2ref = t('r2_pace_ref', {
-      run: numUpTo(rc.runMlPerKgPerMetre, 2), walk: numUpTo(rc.walkMlPerKgPerMetre, 2), rest: numUpTo(rc.restMl, 1),
-      kmh: num((rc.runFromMetresPerMin * 60) / 1000, 0), E: num(m.impliedE, 1),
-      ceilingE: p.ceilingIndex, ceiling: pct(r.ceilingF), levels: levelsList,
-    });
-  } else if (m && m.mode === 'power') {
-    const cc = R.cyclingCost;
-    r2 = t('r2_power_formula', {
-      w: num(m.watts), kg: numUpTo(inp.weight, 1), wkg: num(m.wPerKg, 2), cost: numUpTo(m.cost, 1),
-      base: numUpTo(cc.baseMl, 1), vo2: num(m.vo2, 1), vo2max: numUpTo(r.vo2.value, 1), frac: pct1(r.fraction),
-    });
-    r2ref = t('r2_power_ref', {
-      cost: numUpTo(cc.mlPerWatt, 1), base: numUpTo(cc.baseMl, 1), E: num(m.impliedE, 1),
-      ceilingE: p.ceilingIndex, ceiling: pct(r.ceilingF), levels: levelsList,
-    });
+  if (r.tri) {
+    const parts = r.phases.filter((ph) => ph.effort).map((ph) => ({ ph, ...r2For(ph.effort, ph.to - ph.from, ph.sport, ph.vo2Value) }));
+    r2 = parts.map((x) => `<b>${phaseName(x.ph.key)}</b>${t('colon')}${x.formula}`).join('<br>')
+      + '<br>' + t('r2_tri_trans', { f: pct(R.triathlon.transitionFraction) });
+    const seen = new Set();
+    r2ref = parts.filter((x) => !seen.has(x.ph.effort.mode) && seen.add(x.ph.effort.mode)).map((x) => x.ref).join('<br>')
+      + '<br>' + t('r2_tri_ref');
   } else {
-    r2 = t('r2_formula', {
-      dur: duration(r.hours), E: numUpTo(r.E, 1), min: numUpTo(r.hours * 60, 0), ref: p.refMinutes,
-      race: pct1(r.raceF), k: num(r.intensityFactor, 2), int: t('int_' + inp.intensity), frac: pct1(r.fraction),
-    });
-    r2ref = t('r2_ref', {
-      ints: ['easy', 'intense', 'racing'].map((i) => `${t('int_' + i)} ${pct(p.intensity[i])}`).join(' · '),
-      level: t('lvl_' + inp.level), E: r.effort.levelE, levels: levelsList,
-      marks: p.landmarksHours.map((h) => `${h} h → ${pct(raceFraction(h, r.E))}`).join(' · '),
-    });
-    if (r.effort.eAdjusted) r2ref += t('r2_adjusted', { E: numUpTo(r.E, 1), def: r.effort.levelE });
+    ({ formula: r2, ref: r2ref } = r2For(e, r.hours, inp.sport, r.vo2.value));
   }
 
   // R3 – weather
@@ -1435,11 +2451,19 @@ function renderHow(r, inp) {
 
   // R4 – energy
   const o = R.oxygen;
-  const r4 = t(m ? 'r4_pace_formula' : 'r4_formula', {
-    frac: pct1(r.fraction), vo2: numUpTo(r.vo2.value, 1), kg: numUpTo(inp.weight, 1), runVo2: m ? num(m.vo2, 1) : '',
-    litres: num(r.burn.litresPerHour), fat: num(o.kcalPerLitreFat, 2), diff: num(o.kcalPerLitreCarb - o.kcalPerLitreFat, 2),
-    weather: num(r.weather.factor, 2), first: num(r.firstStep.kcalPerHour), avg: num(r.kcalPerHour), total: num(r.kcalTotal),
-  });
+  const fromCost = e.mode === 'pace' || e.mode === 'power'; // O2 comes straight from the cost equation
+  const r4 = r.tri
+    ? t('r4_tri', {
+      kg: numUpTo(inp.weight, 1),
+      list: r.phases.map((ph) => `${phaseName(ph.key)} ${pct1(ph.fraction)} × ${numUpTo(ph.vo2Value, 1)} → ${num(ph.litresPerHour)} L/h`).join(' · '),
+      fat: num(o.kcalPerLitreFat, 2), diff: num(o.kcalPerLitreCarb - o.kcalPerLitreFat, 2),
+      weather: num(r.weather.factor, 2), avg: num(r.kcalPerHour), total: num(r.kcalTotal),
+    })
+    : t(fromCost ? 'r4_pace_formula' : 'r4_formula', {
+      frac: pct1(r.fraction), vo2: numUpTo(r.vo2.value, 1), kg: numUpTo(inp.weight, 1), runVo2: fromCost ? num(e.vo2, 1) : '',
+      litres: num(r.burn.litresPerHour), fat: num(o.kcalPerLitreFat, 2), diff: num(o.kcalPerLitreCarb - o.kcalPerLitreFat, 2),
+      weather: num(r.weather.factor, 2), first: num(r.firstStep.kcalPerHour), avg: num(r.kcalPerHour), total: num(r.kcalTotal),
+    });
   const r4ref = t('r4_ref', { fat: num(o.kcalPerLitreFat, 2), carb: num(o.kcalPerLitreCarb, 2) });
 
   // R5 – carb share with offsets and drift
@@ -1476,6 +2500,7 @@ function renderHow(r, inp) {
   // R8
   const first = r.sim.rows[0];
   const r8 = t('r8_formula', { step: r.sim.step < 1 ? t('min15') : t('hour1'), carbH: num(r.carbPerHour, 1), planned: num(inp.planned) })
+    + (r.tri ? ' ' + t('r8_tri') : '')
     + ' ' + t('r8_example', { s: num(first.start), b: num(first.burned, 1), e: num(first.eaten, 1), r: num(first.end) });
 
   // R9
@@ -1488,11 +2513,18 @@ function renderHow(r, inp) {
 
   // R10
   const h = r.hydration;
-  const r10 = `${num(h.base)} × ${numUpTo(inp.weight, 1)} ÷ ${R.hydration.refWeight} + ${R.hydration.perDegree} × ${numUpTo(h.degreesAbove, 1)} °C = ${num(h.raw)} → <b>${num(h.mlPerHour)} ml/h</b>`;
-  const r10ref = t('r10_ref', {
+  const r10 = h.fromSweat
+    ? t('r10_sweat', {
+      before: numUpTo(h.test.before, 1), after: numUpTo(h.test.after, 1), drank: num(h.test.drank), min: num(h.test.minutes),
+      rate: num(h.sweat.rate, 2), deg: R.sweat.perDegree, diff: (h.tempDiff >= 0 ? '+' : '−') + numUpTo(Math.abs(h.tempDiff), 1),
+      atRace: num(h.atRace), share: pct(R.sweat.replaceShare), raw: num(h.raw), ml: num(h.mlPerHour),
+    })
+    : `${pct(r.hydFraction)}${r.tri ? ` (${t('r10_tri')})` : ''} → ${t('int_' + r.effortIntensity)}${t('colon')}${num(h.base)} × ${numUpTo(inp.weight, 1)} ÷ ${R.hydration.refWeight} + ${R.hydration.perDegree} × ${numUpTo(h.degreesAbove, 1)} °C = ${num(h.raw)} → <b>${num(h.mlPerHour)} ml/h</b>`;
+  const r10ref = h.fromSweat ? t('r10_sweat_ref', { deg: R.sweat.perDegree, share: pct(R.sweat.replaceShare) }) : t('r10_ref', {
     easy: R.hydration.base.easy, intense: R.hydration.base.intense, racing: R.hydration.base.racing,
     ref: R.hydration.refWeight, deg: R.hydration.perDegree, above: R.hydration.warmAbove,
     min: num(R.hydration.min), max: num(R.hydration.max),
+    i: pct(R.hydration.intenseFrom), r: pct(R.hydration.racingFrom),
   });
 
   // R11 – sodium
@@ -1509,7 +2541,8 @@ function renderHow(r, inp) {
     fHi: pct1(r.high.fraction), hi: num(r.high.carbPerHour), c: points(R.range.carbSharePts),
   });
   const r12ref = t('r12_ref', {
-    uLevel: points(R.range.fractionPtsLevel), uMeasured: points(R.range.fractionPtsMeasured), c: points(R.range.carbSharePts),
+    list: Object.keys(R.range.fractionPts).map((k) => `${t('m_' + k)} ± ${points(R.range.fractionPts[k])}`).join(' · '),
+    c: points(R.range.carbSharePts),
   });
 
   $('how').innerHTML = `
@@ -1534,6 +2567,154 @@ function renderHow(r, inp) {
     </details>`;
 }
 
+/* ---------- F21 – Products and feeding schedule ---------- */
+function renderFuel(r, inp) {
+  const products = readProducts();
+  const out = $('fuel-out');
+  if (inp.planned <= 0) {
+    out.innerHTML = `<ul class="fuel-list"><li class="muted">${icon('info')}<span>${t('fuel_none')}</span></li></ul>`;
+    return;
+  }
+  const f = feedingSchedule(r, inp.planned, products);
+  const S = RULES.schedule;
+  const ml15 = Math.round(r.hydration.mlPerHour / 4 / 10) * 10;
+  const drinkTotal = f.drinkGph * r.eatHours;
+
+  const lines = [];
+  lines.push({ ic: 'bottle', text: products.drink
+    ? t('fuel_drink_mix', { gph: num(f.drinkGph), g: num(products.drink), ml: num(S.bottleMl) })
+    : t('fuel_drink_water') });
+  lines.push({ ic: 'drop', text: t(r.tri ? 'fuel_rhythm_tri' : 'fuel_rhythm', { ml: num(ml15) }) });
+  if (f.solidGph > 0 && !products.gel && !products.bar) {
+    lines.push({ ic: 'tight', text: t('fuel_no_solid', { gph: num(f.solidGph) }), muted: true });
+  } else if (f.solidGph > 0) {
+    lines.push({ ic: 'gel', text: t('fuel_solids', { gph: num(f.solidGph) }) });
+  } else {
+    lines.push({ ic: 'ok', text: t('fuel_drink_covers') });
+  }
+  if (f.solidGph > 0 && (products.gel || products.bar) && !f.events.length) {
+    lines.push({ ic: 'info', text: t('fuel_too_short'), muted: true });
+  }
+
+  const name = (k) => t('p_' + k + '_one');
+  const rows = f.events.map((ev) => `<tr>
+      <td>${clock(ev.time)}${r.tri ? `<span class="seg-tag">${phaseName(ev.seg)}</span>` : ''}</td>
+      <td>${icon(ev.kind)}${name(ev.kind)}</td>
+      <td>+${num(ev.g)} g</td>
+      <td>${num(ev.solid + ev.drink)} g</td>
+    </tr>`).join('');
+  const table = rows ? `
+    <div>
+      <h3>${t('fuel_when')}</h3>
+      <div class="table-wrap schedule-wrap"><table class="schedule">
+        <thead><tr><th>${t('fuel_th_time')}</th><th>${t('fuel_th_what')}</th><th>${t('fuel_th_carbs')}</th><th>${t('fuel_th_cum')}</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="hint">${t('fuel_total', { total: num(f.solidTotal + drinkTotal), solid: num(f.solidTotal), drink: num(drinkTotal), planned: num(inp.planned * r.eatHours) })}</p>
+    </div>` : '';
+
+  const carry = [];
+  if (f.counts.gel) carry.push(`<span>${icon('gel')}${t('fuel_n_gels', { n: f.counts.gel })}</span>`);
+  if (f.counts.bar) carry.push(`<span>${icon('bar')}${t('fuel_n_bars', { n: f.counts.bar })}</span>`);
+  if (r.hours >= RULES.hydration.thirstUnderHours) {
+    carry.push(`<span>${icon('bottle')}${t(products.drink ? 'fuel_n_bottles_mix' : 'fuel_n_bottles', { n: f.bottles, ml: num(S.bottleMl) })}</span>`);
+  }
+
+  out.innerHTML = `
+    <div class="fuel-grid">
+      <div>
+        <ul class="fuel-list">${lines.map((l) => `<li class="${l.muted ? 'muted' : ''}">${icon(l.ic)}<span>${l.text}</span></li>`).join('')}</ul>
+        ${carry.length ? `<div class="carry"><h3>${t('fuel_carry')}</h3><div class="carry-items">${carry.join('')}</div>
+          <p class="hint">${t('fuel_carry_note')}</p></div>` : ''}
+      </div>
+      ${table}
+    </div>`;
+}
+
+/* ---------- F22 – Saved race plans (this browser only) ---------- */
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function loadPlans() {
+  try {
+    const list = JSON.parse(localStorage.getItem(PLANS_KEY));
+    return Array.isArray(list) ? list.filter((p) => p && typeof p.name === 'string' && p.data) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function storePlans(list) {
+  try {
+    localStorage.setItem(PLANS_KEY, JSON.stringify(list));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function renderPlans(message) {
+  const list = loadPlans();
+  $('plans-title').textContent = t('plans_title', { n: list.length });
+  $('plan-name').placeholder = t('plans_placeholder');
+  if (message !== undefined) $('plans-hint').textContent = message;
+  const date = (ms) => new Intl.DateTimeFormat(localeCode(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
+  $('plans-list').innerHTML = list.length
+    ? list.map((p, i) => {
+      const sport = p.data.toggles && TEXT[state.lang]['sport_' + p.data.toggles.sport] ? t('sport_' + p.data.toggles.sport) : '';
+      const f = p.data.fields || {};
+      const time = f.hours !== undefined ? `${f.hours || 0}:${String(f.minutes || 0).padStart(2, '0')}` : '';
+      return `<li>
+        <span class="plan-meta"><b>${escapeHtml(p.name)}</b><span class="muted">${[sport, time, date(p.savedAt)].filter(Boolean).join(' · ')}</span></span>
+        <span class="plan-actions">
+          <button type="button" class="link" data-plan-open="${i}">${icon('open')}<span>${t('plans_open')}</span></button>
+          <button type="button" class="link danger" data-plan-del="${i}">${icon('trash')}<span>${t('plans_delete')}</span></button>
+        </span>
+      </li>`;
+    }).join('')
+    : `<li class="muted">${t('plans_empty')}</li>`;
+}
+
+function savePlan() {
+  const list = loadPlans();
+  const typed = $('plan-name').value.trim();
+  const name = typed || `${t('sport_' + state.sport)} ${clock(currentHours())}`;
+  const entry = { name, savedAt: Date.now(), data: snapshot() };
+  const at = list.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (at >= 0) list.splice(at, 1);
+  list.unshift(entry);
+  list.length = Math.min(list.length, RULES.savedPlansMax);
+  const ok = storePlans(list);
+  $('plan-name').value = '';
+  renderPlans(ok ? t(at >= 0 ? 'plans_updated' : 'plans_saved', { name }) : t('plans_error'));
+}
+
+function openPlan(i) {
+  const p = loadPlans()[i];
+  if (!p) return;
+  applySnapshot(p.data, true);
+  syncToggleButtons();
+  applyStaticTexts();
+  syncPlanned();
+  run();
+  renderPlans(t('plans_opened', { name: p.name }));
+}
+
+function deletePlan(i, btn) {
+  // Two clicks: the first arms the button, the second deletes
+  if (!btn.classList.contains('armed')) {
+    document.querySelectorAll('[data-plan-del].armed').forEach((b) => { b.classList.remove('armed'); b.lastElementChild.textContent = t('plans_delete'); });
+    btn.classList.add('armed');
+    btn.lastElementChild.textContent = t('plans_confirm');
+    return;
+  }
+  const list = loadPlans();
+  const [gone] = list.splice(i, 1);
+  storePlans(list);
+  renderPlans(gone ? t('plans_deleted', { name: gone.name }) : '');
+}
+
 function showMessage(text) {
   const box = $('message');
   box.textContent = text || '';
@@ -1555,6 +2736,7 @@ function run() {
   $('results').hidden = false;
   renderSummary(r, inp);
   renderPlan(r, inp);
+  renderFuel(r, inp);
   renderTimeline(r, inp);
   renderReserves(r, inp);
   renderAlerts(r, inp);
@@ -1562,6 +2744,7 @@ function run() {
   renderHow(r, inp);
   renderChart(r); // after the results are visible, so the chart knows its width
   lastResult = r;
+  lastInputs = inp;
   state.calculated = true;
   save();
 }
@@ -1573,18 +2756,61 @@ function refresh() {
 }
 
 /* ---------- F15 – Remember the last inputs (this browser only) ---------- */
+// Everything the user entered: used for F15 (last inputs) and F22 (saved plans)
+function snapshot() {
+  const fields = {};
+  SAVED_FIELDS.forEach((id) => { fields[id] = $(id).value; });
+  const toggles = {};
+  TOGGLES.forEach((k) => { toggles[k] = state[k]; });
+  const products = {};
+  PRODUCTS.forEach((k) => { products[k] = $('use-' + k).checked; });
+  return {
+    lang: state.lang, toggles, fields, products,
+    plannedTouched: state.plannedTouched, calculated: state.calculated, hyp: { ...state.hyp },
+    tri: JSON.parse(JSON.stringify(state.tri)),
+  };
+}
+
 function save() {
   try {
-    const fields = {};
-    FIELDS.forEach((id) => { fields[id] = $(id).value; });
-    const toggles = {};
-    TOGGLES.forEach((k) => { toggles[k] = state[k]; });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      lang: state.lang, toggles, fields,
-      plannedTouched: state.plannedTouched, calculated: state.calculated, hyp: state.hyp,
-    }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot()));
   } catch (e) {
     // Storage blocked (private mode…): the app still works, it just won't remember.
+  }
+}
+
+// keepLang: opening a saved plan does not switch the language
+function applySnapshot(saved, keepLang) {
+  if (!keepLang && saved.lang && TEXT[saved.lang]) state.lang = saved.lang;
+  TOGGLES.forEach((k) => {
+    const value = saved.toggles && saved.toggles[k];
+    if (value && document.querySelector(`.pill-toggle[data-name="${k}"] button[data-value="${value}"]`)) state[k] = value;
+  });
+  SAVED_FIELDS.forEach((id) => {
+    const value = saved.fields && saved.fields[id];
+    if (typeof value === 'string') $(id).value = value;
+    else if (keepLang && TRI_FIELDS[id]) $(id).value = TRI_FIELDS[id].def;   // older plan: defaults
+    else if (keepLang && SWEAT_FIELDS[id]) $(id).value = '';
+  });
+  PRODUCTS.forEach((k) => {
+    const value = saved.products && saved.products[k];
+    $('use-' + k).checked = typeof value === 'boolean' ? value : true;
+  });
+  state.plannedTouched = Boolean(saved.plannedTouched);
+  state.hyp = { ...HYP_DEFAULT };
+  if (saved.hyp) {
+    Object.keys(HYP_DEFAULT).forEach((k) => {
+      const value = saved.hyp[k];
+      state.hyp[k] = typeof value === 'number' && Number.isFinite(value) ? value : null;
+    });
+  }
+  state.tri = triDefaults();
+  if (saved.tri) {
+    TRI_SEGMENTS.forEach((seg) => {
+      const s = saved.tri[seg] || {};
+      if (RULES.methods[RULES.triathlon.sport[seg]].includes(s.method)) state.tri[seg].method = s.method;
+      if (RULES.rpe[s.rpe] !== undefined) state.tri[seg].rpe = s.rpe;
+    });
   }
 }
 
@@ -1592,22 +2818,7 @@ function restore() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (e) { return false; }
   if (!saved || typeof saved !== 'object') return false;
-  if (saved.lang && TEXT[saved.lang]) state.lang = saved.lang;
-  TOGGLES.forEach((k) => {
-    const value = saved.toggles && saved.toggles[k];
-    if (value && document.querySelector(`.pill-toggle[data-name="${k}"] button[data-value="${value}"]`)) state[k] = value;
-  });
-  FIELDS.forEach((id) => {
-    const value = saved.fields && saved.fields[id];
-    if (typeof value === 'string') $(id).value = value;
-  });
-  state.plannedTouched = Boolean(saved.plannedTouched);
-  if (saved.hyp) {
-    Object.keys(HYP_DEFAULT).forEach((k) => {
-      const value = saved.hyp[k];
-      state.hyp[k] = typeof value === 'number' && Number.isFinite(value) ? value : null;
-    });
-  }
+  applySnapshot(saved, false);
   return Boolean(saved.calculated);
 }
 
@@ -1628,7 +2839,6 @@ function setupToggles() {
       if (!btn) return;
       group.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
       state[group.dataset.name] = btn.dataset.value;
-      if (group.dataset.name === 'level') state.hyp.E = null; // a new level resets the E hypothesis
       refresh();
     });
   });
@@ -1639,16 +2849,58 @@ function setupToggles() {
     $('lang').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
     state.lang = btn.dataset.value;
     applyStaticTexts();
+    renderPlans('');
+    refresh();
+  });
+
+  // F19 – triathlon: method and perceived effort per segment
+  $('tri-panel').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-value]');
+    const group = btn && btn.closest('[data-tri], [data-tri-rpe]');
+    if (!group) return;
+    if (group.dataset.tri) state.tri[group.dataset.tri].method = btn.dataset.value;
+    else state.tri[group.dataset.triRpe].rpe = btn.dataset.value;
     refresh();
   });
 }
 
 function setupInputs() {
-  FIELDS.forEach((id) => {
+  [...FIELDS, ...Object.keys(TRI_FIELDS), ...Object.keys(SWEAT_FIELDS)].forEach((id) => {
     $(id).addEventListener('input', () => {
       if (id === 'planned') state.plannedTouched = true;
       refresh();
     });
+  });
+
+  // F21 – products: only the schedule changes
+  PRODUCTS.forEach((k) => {
+    ['use-' + k, 'p-' + k].forEach((id) => {
+      $(id).addEventListener(id.startsWith('use') ? 'change' : 'input', () => {
+        if (lastResult && !$('results').hidden) renderFuel(lastResult, lastInputs);
+        save();
+      });
+    });
+  });
+
+  // F22 – sweat test
+  $('sweat-clear').addEventListener('click', () => {
+    Object.keys(SWEAT_FIELDS).forEach((id) => { $(id).value = ''; });
+    refresh();
+  });
+
+  // F22 – saved plans
+  $('plan-save').addEventListener('click', savePlan);
+  $('plan-name').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      savePlan();
+    }
+  });
+  $('plans-list').addEventListener('click', (e) => {
+    const open = e.target.closest('[data-plan-open]');
+    const del = e.target.closest('[data-plan-del]');
+    if (open) openPlan(Number(open.dataset.planOpen));
+    if (del) deletePlan(Number(del.dataset.planDel), del);
   });
 
   $('use-rec').addEventListener('click', () => {
@@ -1714,6 +2966,7 @@ function setupHyp() {
 
 function init() {
   fillStaticIcons();
+  buildTriPanel();
   const wasCalculated = restore();
   syncToggleButtons();
   applyStaticTexts();
@@ -1721,6 +2974,7 @@ function init() {
   setupInputs();
   setupHyp();
   syncPlanned();
+  renderPlans('');
   if (wasCalculated) run();
 }
 
