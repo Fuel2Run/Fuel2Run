@@ -21,13 +21,21 @@ const RULES = {
     sportFactor: { running: 1.00, trail: 1.00, cycling: 0.93, swimming: 0.85, triathlon: 0.95 },
   },
 
-  // R2 – Sustainable share of VO2max (Péronnet endurance index):
+  // R2 – Share of VO2max held. Best information first:
+  //  (a) running distance given → pace → O2 cost (ACSM) → % of VO2max
+  //  (b) otherwise level → endurance index E (Péronnet):
   //      racing = 1 − E × ln(minutes ÷ 7) ÷ 100, then × intensity factor
+  //  Coherence check: a pace above what E = ceilingIndex allows triggers an alert.
   pace: {
-    enduranceIndex: 8, refMinutes: 7, min: 0.30, max: 0.95,
+    levels: { beginner: 10, intermediate: 8, experienced: 6, elite: 5 },
+    ceilingIndex: 4,
+    refMinutes: 7, min: 0.30, max: 0.95,
     intensity: { easy: 0.70, intense: 0.88, racing: 1.00 },
     landmarksHours: [1, 3, 6, 12],
   },
+
+  // R2a – O2 cost of running on flat ground (ACSM): ml/kg/min = cost × speed (m/min) + rest
+  runningCost: { runMlPerKgPerMetre: 0.2, walkMlPerKgPerMetre: 0.1, restMl: 3.5, runFromMetresPerMin: 134, maxKmh: 25 },
 
   // R3 – Weather factor by temperature (°C)
   weather: [
@@ -75,7 +83,7 @@ const RULES = {
   // Allowed input ranges
   limits: {
     hours: [0, 48], minutes: [0, 59], temp: [-20, 50],
-    weight: [30, 200], age: [10, 100], planned: [0, 150], vo2max: [25, 90],
+    weight: [30, 200], age: [10, 100], planned: [0, 150], vo2max: [25, 90], distance: [1, 300],
   },
   minDurationMinutes: 10,
 };
@@ -96,6 +104,14 @@ const TEXT = {
     duration: 'Durée', minutes_label: 'Minutes',
     temp: 'Temp. (°C)', weight: 'Poids (kg)', age: 'Âge (ans)',
     loading: 'Recharge avant', no: 'Non', yes: 'Oui',
+    level: 'Niveau',
+    lvl_beginner: 'Débutant', lvl_intermediate: 'Intermédiaire', lvl_experienced: 'Confirmé', lvl_elite: 'Élite',
+    distance: 'Distance (km)',
+    distance_hint: 'Optionnel. Avec ta distance, l’app calcule ton allure réelle : elle remplace l’intensité et le niveau.',
+    err_speed: (v) => `Allure impossible : ${v.kmh} km/h (max ${v.max} km/h). Vérifie la distance ou la durée.`,
+    sum_pace: (v) => `${v.km} km (${v.pace}/km)`,
+    adv_too_fast: (v) => `Allure très ambitieuse : elle demande ${v.pct} de ta VO2max pendant ${v.dur}, au-delà du niveau élite (${v.ceiling} au maximum). Vérifie ta distance, ou ta VO2max est peut-être sous-estimée.`,
+    adv_pace: (v) => `Ton allure de ${v.pace}/km représente ${v.pct} de ta VO2max, soit un indice d’endurance E ≈ ${v.E} (Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5).`,
     vo2max: 'VO2max (option)',
     vo2_hint: (v) => `VO2max de course de ta montre, en ml/kg/min. Vide = estimée selon ton âge : ${v.est}.`,
     planned: 'Glucides prévus pendant l’effort (g/h)',
@@ -161,7 +177,10 @@ const TEXT = {
     r1_sport: (v) => ` → × ${v.f} (${v.sport}) = <b>${v.value} ml/kg/min</b>`,
     r1_ref: (v) => `Facteur sport : ${v.list}.`,
     r2_formula: (v) => `Compétition sur ${v.dur} : 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.int}) = <b>${v.frac} de VO2max</b>`,
-    r2_ref: (v) => `${v.ints} de l’allure compétition. Indice d’endurance E = ${v.E} (amateur). Repères en compétition : ${v.marks}.`,
+    r2_ref: (v) => `${v.ints} de l’allure compétition. Niveau ${v.level} : indice d’endurance E = ${v.E} (${v.levels}). Repères en compétition à ce niveau : ${v.marks}.`,
+    r2_pace_formula: (v) => `Allure réelle : ${v.km} km en ${v.dur} = ${v.speed} m/min (${v.pace}/km) → O₂ = ${v.cost} × ${v.speed} + ${v.rest} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
+    r2_pace_ref: (v) => `Coût de la course à plat (ACSM) : ${v.run} ml/kg par mètre (marche sous ${v.kmh} km/h : ${v.walk}) + ${v.rest} de repos. Ton indice d’endurance équivalent : E ≈ ${v.E}. Contrôle : au-delà de E = ${v.ceilingE} (${v.ceiling} sur cette durée), l’allure est jugée trop ambitieuse. Repères : ${v.levels}.`,
+    r4_pace_formula: (v) => `Oxygène : ${v.runVo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} = ${v.first} kcal/h au début → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_formula: (v) => `Oxygène : ${v.frac} × ${v.vo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} = ${v.first} kcal/h au début → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_ref: (v) => `1 litre d’oxygène libère ${v.fat} kcal avec les graisses, ${v.carb} kcal avec les glucides.`,
     r5_formula: (v) => `${v.frac}${v.heat} − dérive → ${v.first} au début, ${v.last} à la fin → moyenne <b>${v.carbH} g/h</b> → <b>${v.carbTotal} g</b>`,
@@ -191,6 +210,14 @@ const TEXT = {
     duration: 'Duration', minutes_label: 'Minutes',
     temp: 'Temp. (°C)', weight: 'Weight (kg)', age: 'Age (years)',
     loading: 'Carb loading', no: 'No', yes: 'Yes',
+    level: 'Level',
+    lvl_beginner: 'Beginner', lvl_intermediate: 'Intermediate', lvl_experienced: 'Experienced', lvl_elite: 'Elite',
+    distance: 'Distance (km)',
+    distance_hint: 'Optional. With your distance, the app works out your real pace: it replaces intensity and level.',
+    err_speed: (v) => `Impossible pace: ${v.kmh} km/h (max ${v.max} km/h). Check the distance or the duration.`,
+    sum_pace: (v) => `${v.km} km (${v.pace}/km)`,
+    adv_too_fast: (v) => `Very ambitious pace: it needs ${v.pct} of your VO2max for ${v.dur}, beyond elite level (${v.ceiling} at most). Check your distance, or your VO2max may be underestimated.`,
+    adv_pace: (v) => `Your pace of ${v.pace}/km means ${v.pct} of your VO2max, an endurance index E ≈ ${v.E} (Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5).`,
     vo2max: 'VO2max (optional)',
     vo2_hint: (v) => `Your running VO2max from your watch, in ml/kg/min. Empty = estimated from your age: ${v.est}.`,
     planned: 'Planned carbs during the effort (g/h)',
@@ -256,7 +283,10 @@ const TEXT = {
     r1_sport: (v) => ` → × ${v.f} (${v.sport}) = <b>${v.value} ml/kg/min</b>`,
     r1_ref: (v) => `Sport factor: ${v.list}.`,
     r2_formula: (v) => `Race over ${v.dur}: 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.int}) = <b>${v.frac} of VO2max</b>`,
-    r2_ref: (v) => `${v.ints} of race pace. Endurance index E = ${v.E} (amateur). Race landmarks: ${v.marks}.`,
+    r2_ref: (v) => `${v.ints} of race pace. Level ${v.level}: endurance index E = ${v.E} (${v.levels}). Race landmarks at this level: ${v.marks}.`,
+    r2_pace_formula: (v) => `Real pace: ${v.km} km in ${v.dur} = ${v.speed} m/min (${v.pace}/km) → O₂ = ${v.cost} × ${v.speed} + ${v.rest} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
+    r2_pace_ref: (v) => `Flat running cost (ACSM): ${v.run} ml/kg per metre (walking under ${v.kmh} km/h: ${v.walk}) + ${v.rest} at rest. Your equivalent endurance index: E ≈ ${v.E}. Check: beyond E = ${v.ceilingE} (${v.ceiling} over this duration), the pace is flagged as too ambitious. Landmarks: ${v.levels}.`,
+    r4_pace_formula: (v) => `Oxygen: ${v.runVo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} = ${v.first} kcal/h at the start → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_formula: (v) => `Oxygen: ${v.frac} × ${v.vo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} = ${v.first} kcal/h at the start → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r4_ref: (v) => `1 litre of oxygen releases ${v.fat} kcal from fat, ${v.carb} kcal from carbs.`,
     r5_formula: (v) => `${v.frac}${v.heat} − drift → ${v.first} at the start, ${v.last} at the end → average <b>${v.carbH} g/h</b> → <b>${v.carbTotal} g</b>`,
@@ -325,10 +355,23 @@ function vo2maxFor(sport, age, userValue) {
   return { estimate, estimated: userValue === null, base, factor, value: base * factor };
 }
 
-// R2 – Share of VO2max you can hold in a race of this duration
-function raceFraction(hours) {
+// R2b – Share of VO2max you can hold in a race of this duration, for endurance index E
+function raceFraction(hours, E) {
   const p = RULES.pace;
-  return clamp(1 - (p.enduranceIndex * Math.log((hours * 60) / p.refMinutes)) / 100, p.min, p.max);
+  return clamp(1 - (E * Math.log((hours * 60) / p.refMinutes)) / 100, p.min, p.max);
+}
+
+// R2a – O2 cost of running at a given speed (ml/kg/min), ACSM equations
+function runningVo2(metresPerMin) {
+  const c = RULES.runningCost;
+  const running = metresPerMin >= c.runFromMetresPerMin;
+  const cost = running ? c.runMlPerKgPerMetre : c.walkMlPerKgPerMetre;
+  return { running, cost, vo2: cost * metresPerMin + c.restMl };
+}
+
+// Endurance index matching a given share of VO2max over a duration
+function impliedIndex(fraction, hours) {
+  return ((1 - fraction) * 100) / Math.log((hours * 60) / RULES.pace.refMinutes);
 }
 
 function weatherBand(temp) {
@@ -350,10 +393,9 @@ function kcalPerLitre(carbShare) {
 }
 
 // R4 + R5 + R8 – energy and carbs burned, step by step (share drifts over time)
-function buildSteps(hours, fraction, vo2, weight, temp, weatherFactor) {
+function buildSteps(hours, fraction, litresPerHour, temp, weatherFactor) {
   const t = RULES.timeline;
   const step = hours < t.shortUnderHours ? t.shortStep : t.longStep;
-  const litresPerHour = (fraction * vo2 * weight * 60) / 1000;
   const steps = [];
   let time = 0;
   while (hours - time > 1e-9) {
@@ -415,11 +457,40 @@ function calculate(inp) {
   const hours = inp.hours + inp.minutes / 60;
 
   const vo2 = vo2maxFor(inp.sport, inp.age, inp.vo2max);                 // R1
-  const raceF = raceFraction(hours);                                     // R2
+
+  // R2 – share of VO2max held
+  const E = RULES.pace.levels[inp.level];
+  const raceF = raceFraction(hours, E);
   const intensityFactor = RULES.pace.intensity[inp.intensity];
-  const fraction = raceF * intensityFactor;
+  const ceilingF = raceFraction(hours, RULES.pace.ceilingIndex);
+  let fraction;
+  let litresPerHour;
+  let pace = null;
+  let effortIntensity = inp.intensity;
+  if (inp.distance !== null) {
+    // (a) from the real pace
+    const metresPerMin = (inp.distance * 1000) / (hours * 60);
+    const run = runningVo2(metresPerMin);
+    fraction = run.vo2 / vo2.value;
+    litresPerHour = (run.vo2 * inp.weight * 60) / 1000;
+    pace = {
+      metresPerMin, ...run,
+      secPerKm: (hours * 3600) / inp.distance,
+      impliedE: impliedIndex(fraction, hours),
+      tooFast: fraction > ceilingF,
+    };
+    // Intensity used for hydration, deduced from the pace vs this level's race pace
+    const k = fraction / raceF;
+    effortIntensity = k >= 0.94 ? 'racing' : k >= 0.79 ? 'intense' : 'easy';
+  } else {
+    // (b) from level + intensity
+    fraction = raceF * intensityFactor;
+    litresPerHour = (fraction * vo2.value * inp.weight * 60) / 1000;
+  }
+
   const weather = weatherBand(inp.temp);                                 // R3
-  const burn = buildSteps(hours, fraction, vo2.value, inp.weight, inp.temp, weather.factor); // R4 + R5
+  const burn = buildSteps(hours, fraction, litresPerHour, inp.temp, weather.factor); // R4 + R5
+  burn.litresPerHour = litresPerHour;
   const kcalTotal = burn.steps.reduce((sum, s) => sum + s.kcal, 0);
   const carbTotal = burn.steps.reduce((sum, s) => sum + s.burned, 0);
   const kcalPerHour = kcalTotal / hours;
@@ -444,10 +515,11 @@ function calculate(inp) {
   const best = simulate(loaded.total, burn.steps, RULES.intakeMax);
   const bestStatus = statusFor(best.final / loaded.total);
 
-  const hydration = hydrationFor(inp.intensity, inp.weight, inp.temp);   // R10
+  const hydration = hydrationFor(effortIntensity, inp.weight, inp.temp);  // R10
 
   return {
-    hours, vo2, raceF, intensityFactor, fraction, weather, burn, firstStep, lastStep, hot,
+    hours, vo2, E, raceF, ceilingF, intensityFactor, fraction, pace, effortIntensity,
+    weather, burn, firstStep, lastStep, hot,
     kcalPerHour, kcalTotal, carbPerHour, carbTotal, usual, loaded, start,
     recommended, sim, ratio, status, keepShare, neededRaw, needed, bestStatus,
     hydration,
@@ -462,14 +534,16 @@ const state = {
   lang: 'fr',
   sport: 'running',
   intensity: 'easy',
+  level: 'intermediate',
   loading: 'no',
   calculated: false,
   plannedTouched: false,
 };
 
 const $ = (id) => document.getElementById(id);
-const FIELDS = ['hours', 'minutes', 'temp', 'weight', 'age', 'vo2max', 'planned'];
-const OPTIONAL = ['vo2max'];
+const FIELDS = ['hours', 'minutes', 'temp', 'distance', 'weight', 'age', 'vo2max', 'planned'];
+const OPTIONAL = ['vo2max', 'distance'];
+const DISTANCE_SPORTS = ['running']; // sports where a distance gives the pace (V1: flat running)
 
 /* ---------- Text helpers ---------- */
 function t(key, vars) {
@@ -532,12 +606,13 @@ function fillStaticIcons() {
 function readInputs() {
   const values = {};
   const errors = [];
-  const labels = { hours: 'duration', minutes: 'duration', temp: 'temp', weight: 'weight', age: 'age', vo2max: 'vo2max', planned: 'planned' };
+  const labels = { hours: 'duration', minutes: 'duration', temp: 'temp', distance: 'distance', weight: 'weight', age: 'age', vo2max: 'vo2max', planned: 'planned' };
 
   FIELDS.forEach((id) => {
     const el = $(id);
     const raw = el.value.trim().replace(',', '.');
-    if (raw === '' && OPTIONAL.includes(id)) {
+    const unused = id === 'distance' && !DISTANCE_SPORTS.includes(state.sport);
+    if ((raw === '' && OPTIONAL.includes(id)) || unused) {
       el.setAttribute('aria-invalid', 'false');
       values[id] = null;
       return;
@@ -556,11 +631,21 @@ function readInputs() {
     $('minutes').setAttribute('aria-invalid', 'true');
   }
 
+  if (!errors.length && values.distance !== null) {
+    const kmh = values.distance / (values.hours + values.minutes / 60);
+    if (kmh > RULES.runningCost.maxKmh) {
+      errors.push(t('err_speed', { kmh: num(kmh, 1), max: RULES.runningCost.maxKmh }));
+      $('distance').setAttribute('aria-invalid', 'true');
+    }
+  }
+
   return {
     errors,
     inp: {
       sport: state.sport,
       intensity: state.intensity,
+      level: state.level,
+      distance: values.distance,
       loading: state.loading === 'yes',
       hours: values.hours,
       minutes: values.minutes,
@@ -592,11 +677,34 @@ function syncPlanned() {
   const estimate = Number.isFinite(age) && age > 0 ? r.refValue - r.perYear * (age - r.refAge) : r.refValue;
   $('vo2max').placeholder = num(estimate, 0);
   $('vo2max-hint').textContent = t('vo2_hint', { est: num(estimate, 0) });
+
+  // Distance: running only; when filled, the pace replaces intensity and level (R2a)
+  const distanceOn = DISTANCE_SPORTS.includes(state.sport);
+  $('distance-row').hidden = !distanceOn;
+  const paceUsed = distanceOn && $('distance').value.trim() !== '';
+  $('intensity-field').classList.toggle('is-ignored', paceUsed);
+  $('level-field').classList.toggle('is-ignored', paceUsed);
 }
 
 /* ---------- Rendering ---------- */
 function badge(status) {
   return `<span class="badge ${status}">${icon(status)}${t('status_' + status)}</span>`;
+}
+
+function paceText(secPerKm) {
+  const s = Math.round(secPerKm);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function summaryLine(r, inp) {
+  const parts = [t('sport_' + inp.sport)];
+  if (r.pace) {
+    parts.push(duration(r.hours), t('sum_pace', { km: numUpTo(inp.distance, 3), pace: paceText(r.pace.secPerKm) }));
+  } else {
+    parts.push(t('int_' + inp.intensity), t('lvl_' + inp.level), duration(r.hours));
+  }
+  parts.push(`${numUpTo(inp.temp, 1)} °C`, t('sum_fraction', { pct: pct(r.fraction) }));
+  return parts.join(' · ');
 }
 
 function renderSummary(r, inp) {
@@ -606,7 +714,7 @@ function renderSummary(r, inp) {
       <h2>${icon('intense')}${t('sum_title')}</h2>
       ${badge(s)}
     </div>
-    <p class="sub">${t('sport_' + inp.sport)} · ${t('int_' + inp.intensity)} · ${duration(r.hours)} · ${numUpTo(inp.temp, 1)} °C · ${t('sum_fraction', { pct: pct(r.fraction) })}</p>
+    <p class="sub">${summaryLine(r, inp)}</p>
     <div class="big-stats">
       <div class="big">${icon('intense')}<div><span class="big-num">${num(r.kcalTotal)}</span><span class="big-label">${t('sum_kcal')}</span></div></div>
       <div class="big">${icon('battery')}<div><span class="big-num">${num(r.carbTotal)}<small>g</small></span><span class="big-label">${t('sum_carbs')}</span></div></div>
@@ -714,7 +822,19 @@ function buildAdvice(r, inp) {
   const items = [];
   const target = pct(RULES.alerts.okFrom);
   const base = { final: num(r.sim.final), pct: pct(r.ratio), target };
+  if (r.pace && r.pace.tooFast) {
+    items.push({ kind: 'tight', icon: 'tight', text: t('adv_too_fast', {
+      pct: pct(r.fraction), dur: duration(r.hours), ceiling: pct(r.ceilingF),
+    }) });
+  }
+
   items.push({ kind: r.status, icon: r.status, text: t('adv_' + r.status, base) });
+
+  if (r.pace && !r.pace.tooFast) {
+    items.push({ kind: 'info', icon: 'running', text: t('adv_pace', {
+      pace: paceText(r.pace.secPerKm), pct: pct(r.fraction), E: num(r.pace.impliedE, 1),
+    }) });
+  }
 
   if (r.sim.emptyAt !== null) {
     items.push({ kind: 'low', icon: 'clock', text: t('adv_empty', { time: duration(r.sim.emptyAt) }) });
@@ -774,15 +894,32 @@ function renderHow(r, inp) {
 
   // R2 – sustainable pace
   const p = R.pace;
-  const r2 = t('r2_formula', {
-    dur: duration(r.hours), E: p.enduranceIndex, min: numUpTo(r.hours * 60, 0), ref: p.refMinutes,
-    race: pct1(r.raceF), k: num(r.intensityFactor, 2), int: t('int_' + inp.intensity), frac: pct1(r.fraction),
-  });
-  const r2ref = t('r2_ref', {
-    ints: ['easy', 'intense', 'racing'].map((i) => `${t('int_' + i)} ${pct(p.intensity[i])}`).join(' · '),
-    E: p.enduranceIndex,
-    marks: p.landmarksHours.map((h) => `${h} h → ${pct(raceFraction(h))}`).join(' · '),
-  });
+  const levelsList = Object.keys(p.levels).map((l) => `${t('lvl_' + l)} E = ${p.levels[l]}`).join(' · ');
+  let r2;
+  let r2ref;
+  if (r.pace) {
+    const rc = R.runningCost;
+    r2 = t('r2_pace_formula', {
+      km: numUpTo(inp.distance, 3), dur: duration(r.hours), speed: num(r.pace.metresPerMin, 1), pace: paceText(r.pace.secPerKm),
+      cost: numUpTo(r.pace.cost, 2), rest: numUpTo(rc.restMl, 1), vo2: num(r.pace.vo2, 1),
+      vo2max: numUpTo(r.vo2.value, 1), frac: pct1(r.fraction),
+    });
+    r2ref = t('r2_pace_ref', {
+      run: numUpTo(rc.runMlPerKgPerMetre, 2), walk: numUpTo(rc.walkMlPerKgPerMetre, 2), rest: numUpTo(rc.restMl, 1),
+      kmh: num((rc.runFromMetresPerMin * 60) / 1000, 0), E: num(r.pace.impliedE, 1),
+      ceilingE: p.ceilingIndex, ceiling: pct(r.ceilingF), levels: levelsList,
+    });
+  } else {
+    r2 = t('r2_formula', {
+      dur: duration(r.hours), E: r.E, min: numUpTo(r.hours * 60, 0), ref: p.refMinutes,
+      race: pct1(r.raceF), k: num(r.intensityFactor, 2), int: t('int_' + inp.intensity), frac: pct1(r.fraction),
+    });
+    r2ref = t('r2_ref', {
+      ints: ['easy', 'intense', 'racing'].map((i) => `${t('int_' + i)} ${pct(p.intensity[i])}`).join(' · '),
+      level: t('lvl_' + inp.level), E: r.E, levels: levelsList,
+      marks: p.landmarksHours.map((h) => `${h} h → ${pct(raceFraction(h, r.E))}`).join(' · '),
+    });
+  }
 
   // R3 – weather
   const r3 = `${numUpTo(inp.temp, 1)} °C → <b>× ${num(r.weather.factor, 2)}</b>`;
@@ -790,8 +927,8 @@ function renderHow(r, inp) {
 
   // R4 – energy
   const o = R.oxygen;
-  const r4 = t('r4_formula', {
-    frac: pct1(r.fraction), vo2: numUpTo(r.vo2.value, 1), kg: numUpTo(inp.weight, 1),
+  const r4 = t(r.pace ? 'r4_pace_formula' : 'r4_formula', {
+    frac: pct1(r.fraction), vo2: numUpTo(r.vo2.value, 1), kg: numUpTo(inp.weight, 1), runVo2: r.pace ? num(r.pace.vo2, 1) : '',
     litres: num(r.burn.litresPerHour), fat: num(o.kcalPerLitreFat, 2), diff: num(o.kcalPerLitreCarb - o.kcalPerLitreFat, 2),
     weather: num(r.weather.factor, 2), first: num(r.firstStep.kcalPerHour), avg: num(r.kcalPerHour), total: num(r.kcalTotal),
   });
