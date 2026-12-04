@@ -75,6 +75,10 @@ const RULES = {
   // R2b – O2 cost of cycling (ACSM leg ergometry): ml/kg/min = cost × watts ÷ kg + base
   cyclingCost: { mlPerWatt: 10.8, baseMl: 7 },
 
+  // R2b – Average power from distance, D+ and time (no wind, average speed):
+  //   power × efficiency = (crr × total kg × 9.81 + ½ × air × CdA × v²) × v + total kg × 9.81 × D+ ÷ seconds
+  bikePower: { crr: 0.004, cda: 0.30, airDensity: 1.2, bikeKg: 9, efficiency: 0.97, maxKmh: 60 },
+
   // R2c – Swimming: share of VO2max = share at CSS × (speed ÷ CSS speed)²
   swim: { cssFraction: 0.85, exponent: 2 },
 
@@ -161,7 +165,7 @@ const RULES = {
   limits: {
     hours: [0, 48], minutes: [0, 59], temp: [-20, 50],
     weight: [30, 200], age: [10, 100], planned: [0, 150], vo2max: [25, 90],
-    distance: [1, 400], dplus: [0, 15000], power: [30, 600],
+    distance: [1, 400], dplus: [0, 15000], bikeDist: [1, 1500], bikeDplus: [0, 30000],
     swimDist: [100, 30000], cssMin: [0, 5], cssSec: [0, 59],
     hr: [60, 220], hrMax: [100, 230], hrRest: [30, 100],
     segHours: [0, 24], segMinutes: [0, 59], transition: [0, 60],
@@ -190,13 +194,14 @@ const TEXT = {
 
     // Effort metric (R2)
     method: 'Mesure de l’effort',
-    m_pace: 'Allure', m_power: 'Puissance', m_swim: 'Allure + CSS', m_hr: 'Fréq. cardiaque', m_rpe: 'Ressenti',
+    m_pace: 'Allure', m_power: 'Distance', m_swim: 'Allure + CSS', m_hr: 'Fréq. cardiaque', m_rpe: 'Ressenti',
     distance: 'Distance (km)', dplus: 'D+ (m)',
     pace_help: 'Avec ton chrono visé ci-dessus, la distance donne ton allure. D+ optionnel : 100 m de montée comptent comme 1 km de plus (km-effort).',
     pace_live: (v) => `${v.pace}/km${v.extra}`,
     pace_live_effort: (v) => ` · ${v.kmE} km-effort`,
-    power_help: 'Ta puissance moyenne prévue (capteur ou home-trainer). Avec ton poids et ta VO2max, elle suffit à estimer ton effort.',
-    power_live: (v) => `${v.wkg} W/kg`,
+    power_help: 'Avec ton chrono visé, la distance et le D+ (optionnel) donnent la puissance moyenne nécessaire (vélo de route, sans vent). Avec ton poids et ta VO2max, elle suffit à estimer ton effort.',
+    power_live: (v) => `${v.kmh} km/h → ≈ ${v.w} W moyens · ${v.wkg} W/kg`,
+    err_bike_speed: (v) => `Vitesse impossible à vélo : ${v.kmh} km/h (max ${v.max} km/h). Vérifie la distance ou la durée.`,
     swim_dist: 'Distance (m)', css: 'Allure CSS (/100 m)',
     css_help: 'CSS = vitesse critique : nage un 400 m et un 200 m à fond ; CSS (/100 m) = (temps du 400 − temps du 200) ÷ 2.',
     swim_live: (v) => `Allure prévue : ${v.pace}/100 m, soit ${v.pct} de ta vitesse CSS.`,
@@ -218,7 +223,7 @@ const TEXT = {
     adv_effort: (v) => `${v.what} représente ${v.pct} de ta VO2max, soit un indice d’endurance E ≈ ${v.E} (Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5).`,
     what_pace: (v) => `Ton allure de ${v.pace}/km`,
     what_pace_climb: (v) => `Ton allure de ${v.pace}/km (${v.paceE}/km-effort avec le D+)`,
-    what_power: (v) => `Ta puissance de ${v.w} W (${v.wkg} W/kg)`,
+    what_power: (v) => `Tes ${v.km} km à ${v.kmh} km/h (≈ ${v.w} W, ${v.wkg} W/kg)`,
     what_swim: (v) => `Ton allure de ${v.pace}/100 m`,
     what_hr: (v) => `Ta FC de ${v.hr} bpm`,
     vo2max: 'VO2max',
@@ -290,8 +295,8 @@ const TEXT = {
     r2_climb: (v) => ` + ${v.dplus} m D+ ÷ ${v.per} = ${v.kmE} km-effort`,
     r2_terrain: (v) => ` puis × ${v.t} (terrain)`,
     r2_pace_ref: (v) => `Coût de la course à plat (ACSM) : ${v.run} ml/kg par mètre (marche sous ${v.kmh} km/h : ${v.walk}) + ${v.rest} de repos. Montée : ${v.per} m de D+ = 1 km-effort. Terrain : route × ${v.road}, trail × ${v.trail}.`,
-    r2_power_formula: (v) => `Puissance : ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
-    r2_power_ref: (v) => `Coût du pédalage (ACSM) : ${v.cost} ml/kg/min par W/kg + ${v.base}. La puissance mesure directement le travail : avec ton poids et ta VO2max, elle suffit.`,
+    r2_power_formula: (v) => `${v.km} km${v.dplus} en ${v.dur} = ${v.kmh} km/h → puissance = (roulement + air ${v.flat} W) + montée ${v.climb} W = ${v.w} W ; ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} de VO2max</b>`,
+    r2_power_ref: (v) => `Puissance : roulement ${v.crr} × (poids + ${v.bike} kg) × 9,81 × v + air ½ × ${v.rho} × CdA ${v.cda} × v³ + montée (poids + ${v.bike} kg) × 9,81 × D+ ÷ secondes, ÷ rendement ${v.eff} (vitesse moyenne, sans vent). Coût du pédalage (ACSM) : ${v.cost} ml/kg/min par W/kg + ${v.base}.`,
     r2_swim_formula: (v) => `Allure ${v.pace}/100 m, CSS ${v.css}/100 m → vitesse = ${v.ratio} de la CSS → ${v.cssF} × ${v.ratio}² = <b>${v.frac} de VO2max</b>`,
     r2_swim_ref: (v) => `Hypothèse : nager à la CSS ≈ ${v.cssF} de VO2max, et la dépense monte avec le carré de la vitesse. La vitesse seule ne suffit pas en natation (la technique change tout) : c’est l’allure rapportée à ta CSS qui compte.`,
     r2_hr_formula: (v) => `Réserve cardiaque : (${v.hr} − ${v.rest}) ÷ (${v.max} − ${v.rest}) = ${v.res} → ${v.restShare} + ${v.res} × (1 − ${v.restShare}) = <b>${v.frac} de VO2max</b>`,
@@ -325,7 +330,7 @@ const TEXT = {
     sex: 'Sexe', sex_male: 'Homme', sex_female: 'Femme',
     power: 'Puissance (W)',
     reset_all: 'Effacer mes valeurs',
-    sum_power: (v) => `${v.w} W (${v.wkg} W/kg)`,
+    sum_power: (v) => `${v.km} km${v.dplus} (${v.kmh} km/h, ≈ ${v.w} W, ${v.wkg} W/kg)`,
     range_title: 'Fourchette d’oxydation des glucides',
     range_low: 'Bas', range_central: 'Central', range_high: 'Haut',
     range_gph: 'Glucides / h', range_total: 'Glucides au total', range_final: 'Stock à l’arrivée',
@@ -474,13 +479,14 @@ const TEXT = {
 
     // Effort metric (R2)
     method: 'Effort measured by',
-    m_pace: 'Pace', m_power: 'Power', m_swim: 'Pace + CSS', m_hr: 'Heart rate', m_rpe: 'Feel',
+    m_pace: 'Pace', m_power: 'Distance', m_swim: 'Pace + CSS', m_hr: 'Heart rate', m_rpe: 'Feel',
     distance: 'Distance (km)', dplus: 'Climb D+ (m)',
     pace_help: 'With your target time above, the distance gives your pace. Climb optional: every 100 m of climbing counts as 1 extra km (effort-km).',
     pace_live: (v) => `${v.pace}/km${v.extra}`,
     pace_live_effort: (v) => ` · ${v.kmE} effort-km`,
-    power_help: 'Your planned average power (power meter or smart trainer). With your weight and VO2max, it is enough to estimate your effort.',
-    power_live: (v) => `${v.wkg} W/kg`,
+    power_help: 'With your target time, the distance and D+ (optional) give the average power needed (road bike, no wind). With your weight and VO2max, it is enough to estimate your effort.',
+    power_live: (v) => `${v.kmh} km/h → ≈ ${v.w} W average · ${v.wkg} W/kg`,
+    err_bike_speed: (v) => `Impossible cycling speed: ${v.kmh} km/h (max ${v.max} km/h). Check the distance or the duration.`,
     swim_dist: 'Distance (m)', css: 'CSS pace (/100 m)',
     css_help: 'CSS = critical swim speed: swim a 400 m and a 200 m all out; CSS (/100 m) = (400 time − 200 time) ÷ 2.',
     swim_live: (v) => `Planned pace: ${v.pace}/100 m, i.e. ${v.pct} of your CSS speed.`,
@@ -502,7 +508,7 @@ const TEXT = {
     adv_effort: (v) => `${v.what} means ${v.pct} of your VO2max, an endurance index E ≈ ${v.E} (Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5).`,
     what_pace: (v) => `Your pace of ${v.pace}/km`,
     what_pace_climb: (v) => `Your pace of ${v.pace}/km (${v.paceE}/effort-km with the climb)`,
-    what_power: (v) => `Your power of ${v.w} W (${v.wkg} W/kg)`,
+    what_power: (v) => `Your ${v.km} km at ${v.kmh} km/h (≈ ${v.w} W, ${v.wkg} W/kg)`,
     what_swim: (v) => `Your pace of ${v.pace}/100 m`,
     what_hr: (v) => `Your HR of ${v.hr} bpm`,
     vo2max: 'VO2max',
@@ -574,8 +580,8 @@ const TEXT = {
     r2_climb: (v) => ` + ${v.dplus} m climb ÷ ${v.per} = ${v.kmE} effort-km`,
     r2_terrain: (v) => ` then × ${v.t} (terrain)`,
     r2_pace_ref: (v) => `Flat running cost (ACSM): ${v.run} ml/kg per metre (walking under ${v.kmh} km/h: ${v.walk}) + ${v.rest} at rest. Climb: ${v.per} m of D+ = 1 effort-km. Terrain: road × ${v.road}, trail × ${v.trail}.`,
-    r2_power_formula: (v) => `Power: ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
-    r2_power_ref: (v) => `Cycling cost (ACSM): ${v.cost} ml/kg/min per W/kg + ${v.base}. Power measures the work directly: with your weight and VO2max, it is enough.`,
+    r2_power_formula: (v) => `${v.km} km${v.dplus} in ${v.dur} = ${v.kmh} km/h → power = (rolling + air ${v.flat} W) + climbing ${v.climb} W = ${v.w} W; ${v.w} W ÷ ${v.kg} kg = ${v.wkg} W/kg → O₂ = ${v.cost} × ${v.wkg} + ${v.base} = ${v.vo2} ml/kg/min → ÷ ${v.vo2max} = <b>${v.frac} of VO2max</b>`,
+    r2_power_ref: (v) => `Power: rolling ${v.crr} × (weight + ${v.bike} kg) × 9.81 × v + air ½ × ${v.rho} × CdA ${v.cda} × v³ + climbing (weight + ${v.bike} kg) × 9.81 × D+ ÷ seconds, ÷ efficiency ${v.eff} (average speed, no wind). Cycling cost (ACSM): ${v.cost} ml/kg/min per W/kg + ${v.base}.`,
     r2_swim_formula: (v) => `Pace ${v.pace}/100 m, CSS ${v.css}/100 m → speed = ${v.ratio} of CSS → ${v.cssF} × ${v.ratio}² = <b>${v.frac} of VO2max</b>`,
     r2_swim_ref: (v) => `Hypothesis: swimming at CSS ≈ ${v.cssF} of VO2max, and the cost rises with the square of speed. Speed alone is not enough in swimming (technique changes everything): what counts is pace relative to your CSS.`,
     r2_hr_formula: (v) => `Heart-rate reserve: (${v.hr} − ${v.rest}) ÷ (${v.max} − ${v.rest}) = ${v.res} → ${v.restShare} + ${v.res} × (1 − ${v.restShare}) = <b>${v.frac} of VO2max</b>`,
@@ -609,7 +615,7 @@ const TEXT = {
     sex: 'Sex', sex_male: 'Male', sex_female: 'Female',
     power: 'Power (W)',
     reset_all: 'Clear my values',
-    sum_power: (v) => `${v.w} W (${v.wkg} W/kg)`,
+    sum_power: (v) => `${v.km} km${v.dplus} (${v.kmh} km/h, ≈ ${v.w} W, ${v.wkg} W/kg)`,
     range_title: 'Carb oxidation range',
     range_low: 'Low', range_central: 'Central', range_high: 'High',
     range_gph: 'Carbs / h', range_total: 'Carbs in total', range_final: 'Stock at the finish',
@@ -826,6 +832,20 @@ function runningVo2(metresPerMin, runCost) {
 // R2c – O2 cost of cycling at a given power (ml/kg/min), ACSM leg ergometry
 function cyclingVo2(watts, weight, bikeCost) {
   return bikeCost * (watts / weight) + RULES.cyclingCost.baseMl;
+}
+
+// R2b – Average power needed to ride km with D+ metres in hours (rolling + air + climbing)
+function bikePowerFor(km, dplus, hours, weight) {
+  const b = RULES.bikePower;
+  const seconds = hours * 3600;
+  const v = (km * 1000) / seconds;                  // m/s
+  const mass = weight + b.bikeKg;
+  const roll = b.crr * mass * 9.81 * v;
+  const air = 0.5 * b.airDensity * b.cda * v * v * v;
+  const climb = (mass * 9.81 * dplus) / seconds;
+  const flatW = (roll + air) / b.efficiency;
+  const climbW = climb / b.efficiency;
+  return { kmh: v * 3.6, flatW, climbW, watts: flatW + climbW };
 }
 
 // Endurance index matching a given share of VO2max over a duration
@@ -1054,11 +1074,17 @@ function effortFor(inp, hours, vo2, hyp, raceHours = hours) {
     d.secPerKmEffort = (hours * 3600) / d.kmEffort;
     d.fraction = d.vo2 / vo2.value;
   } else if (inp.method === 'power') {
-    // (b) cycling power → O2 cost (ACSM)
+    // (b) cycling: distance + D+ + time → average power → O2 cost (ACSM)
+    const bp = bikePowerFor(inp.bikeDist, inp.bikeDplus, hours, inp.weight);
     d.cost = hypValue(hyp, 'bikeCost', RULES.cyclingCost.mlPerWatt);
-    d.watts = inp.power;
-    d.wPerKg = inp.power / inp.weight;
-    d.vo2 = cyclingVo2(inp.power, inp.weight, d.cost);
+    d.km = inp.bikeDist;
+    d.dplus = inp.bikeDplus;
+    d.kmh = bp.kmh;
+    d.flatW = bp.flatW;
+    d.climbW = bp.climbW;
+    d.watts = bp.watts;
+    d.wPerKg = bp.watts / inp.weight;
+    d.vo2 = cyclingVo2(bp.watts, inp.weight, d.cost);
     d.fraction = d.vo2 / vo2.value;
   } else if (inp.method === 'swim') {
     // (c) swimming pace relative to CSS
@@ -1260,7 +1286,8 @@ const TRI_FIELDS = {
   't-swim-hr': { seg: 'swim', method: 'hr', key: 'hr', limit: 'hr', label: 'hr_avg', def: '140' },
   't-bike-h': { seg: 'bike', key: 'h', limit: 'segHours', label: 'seg_time', zero: true, def: '2' },
   't-bike-m': { seg: 'bike', key: 'm', limit: 'segMinutes', label: 'seg_time', zero: true, def: '45' },
-  't-bike-power': { seg: 'bike', method: 'power', key: 'power', limit: 'power', label: 'power', def: '165' },
+  't-bike-dist': { seg: 'bike', method: 'power', key: 'bikeDist', limit: 'bikeDist', label: 'distance', def: '90' },
+  't-bike-dplus': { seg: 'bike', method: 'power', key: 'bikeDplus', limit: 'bikeDplus', label: 'dplus', optional: true, def: '' },
   't-bike-hr': { seg: 'bike', method: 'hr', key: 'hr', limit: 'hr', label: 'hr_avg', def: '140' },
   't-run-h': { seg: 'run', key: 'h', limit: 'segHours', label: 'seg_time', zero: true, def: '2' },
   't-run-m': { seg: 'run', key: 'm', limit: 'segMinutes', label: 'seg_time', zero: true, def: '0' },
@@ -1279,12 +1306,12 @@ const PRODUCTS = ['gel', 'bar', 'drink'];
 const PLANS_KEY = 'fuel2run.plans';
 
 const $ = (id) => document.getElementById(id);
-const FIELDS = ['hours', 'minutes', 'temp', 'distance', 'dplus', 'power', 'swimDist', 'cssMin', 'cssSec',
+const FIELDS = ['hours', 'minutes', 'temp', 'distance', 'dplus', 'bikeDist', 'bikeDplus', 'swimDist', 'cssMin', 'cssSec',
   'hr', 'hrMax', 'hrRest', 'weight', 'age', 'vo2max', 'planned'];
-const OPTIONAL = ['vo2max', 'dplus', 'hrMax', 'hrRest'];
+const OPTIONAL = ['vo2max', 'dplus', 'bikeDplus', 'hrMax', 'hrRest'];
 const ZERO_IF_EMPTY = ['hours', 'minutes', 'cssSec'];
 // Fields that belong to one effort method (ignored with the others)
-const FIELD_METHOD = { distance: 'pace', dplus: 'pace', power: 'power', swimDist: 'swim', cssMin: 'swim', cssSec: 'swim', hr: 'hr', hrMax: 'hr', hrRest: 'hr' };
+const FIELD_METHOD = { distance: 'pace', dplus: 'pace', bikeDist: 'power', bikeDplus: 'power', swimDist: 'swim', cssMin: 'swim', cssSec: 'swim', hr: 'hr', hrMax: 'hr', hrRest: 'hr' };
 const TOGGLES = ['sport', 'method', 'rpe', 'loading', 'sex'];
 const STORAGE_KEY = 'fuel2run.v2';
 const SAVED_FIELDS = [...FIELDS, ...Object.keys(TRI_FIELDS), ...Object.keys(SWEAT_FIELDS), ...PRODUCTS.map((k) => 'p-' + k)];
@@ -1397,7 +1424,7 @@ function readTri(errors) {
     const f = TRI_FIELDS[id];
     const label = f.seg ? `${t('seg_' + f.seg)} – ${t(f.label)}` : t(f.label);
     let value = checkField(id, f.limit, { unused: triFieldUnused(id), optional: f.optional, zero: f.zero }, label, errors);
-    if (value === null && f.key === 'dplus') value = 0;
+    if (value === null && (f.key === 'dplus' || f.key === 'bikeDplus')) value = 0;
     if (f.seg) tri[f.seg][f.key] = value;
     else tri[f.key] = value;
   });
@@ -1412,6 +1439,8 @@ function readTri(errors) {
     } else if (s.method === 'pace') {
       const kmh = effortKm(s.distance, s.dplus) / s.hours;
       if (kmh > RULES.runningCost.maxKmh) fail(t('err_speed', { kmh: num(kmh, 1), max: RULES.runningCost.maxKmh }), 't-run-dist');
+    } else if (s.method === 'power' && s.bikeDist / s.hours > RULES.bikePower.maxKmh) {
+      fail(t('err_bike_speed', { kmh: num(s.bikeDist / s.hours, 1), max: RULES.bikePower.maxKmh }), 't-bike-dist');
     } else if (s.method === 'swim' && s.cssMin * 60 + s.cssSec < 30) {
       fail(t('err_range', { field: `${t('seg_swim')} – ${t('css')}`, min: '0:30', max: '5:59' }), 't-swim-cssMin');
     } else if (s.method === 'hr') {
@@ -1458,7 +1487,7 @@ function readInputs() {
   const values = {};
   const errors = [];
   const labels = {
-    hours: 'duration', minutes: 'duration', temp: 'temp', distance: 'distance', dplus: 'dplus', power: 'power',
+    hours: 'duration', minutes: 'duration', temp: 'temp', distance: 'distance', dplus: 'dplus', bikeDist: 'distance', bikeDplus: 'dplus',
     swimDist: 'swim_dist', cssMin: 'css', cssSec: 'css', hr: 'hr_avg', hrMax: 'hr_max', hrRest: 'hr_rest',
     weight: 'weight', age: 'age', vo2max: 'vo2max', planned: 'planned',
   };
@@ -1468,7 +1497,7 @@ function readInputs() {
     const raw = el.value.trim().replace(',', '.');
     if (fieldUnused(id) || (raw === '' && OPTIONAL.includes(id))) {
       el.setAttribute('aria-invalid', 'false');
-      values[id] = id === 'dplus' ? 0 : null;
+      values[id] = id === 'dplus' || id === 'bikeDplus' ? 0 : null;
       return;
     }
     const value = raw === '' && ZERO_IF_EMPTY.includes(id) ? 0 : Number(raw);
@@ -1496,6 +1525,14 @@ function readInputs() {
     }
   }
 
+  if (!errors.length && !tri && state.method === 'power') {
+    const kmh = values.bikeDist / (values.hours + values.minutes / 60);
+    if (kmh > RULES.bikePower.maxKmh) {
+      errors.push(t('err_bike_speed', { kmh: num(kmh, 1), max: RULES.bikePower.maxKmh }));
+      $('bikeDist').setAttribute('aria-invalid', 'true');
+    }
+  }
+
   if (!errors.length && !tri && state.method === 'swim' && values.cssMin * 60 + values.cssSec < 30) {
     errors.push(t('err_range', { field: t('css'), min: '0:30', max: '5:59' }));
     $('cssMin').setAttribute('aria-invalid', 'true');
@@ -1519,7 +1556,8 @@ function readInputs() {
       sex: state.sex,
       distance: values.distance,
       dplus: values.dplus,
-      power: values.power,
+      bikeDist: values.bikeDist,
+      bikeDplus: values.bikeDplus,
       swimDist: values.swimDist,
       cssMin: values.cssMin,
       cssSec: values.cssSec,
@@ -1620,10 +1658,8 @@ function syncMethod() {
   }
   $('pace-hint').textContent = paceHint;
 
-  // Power: W/kg
-  const watts = fieldNumber('power');
-  const kg = fieldNumber('weight');
-  $('power-hint').textContent = ok(watts) && ok(kg) ? t('power_live', { wkg: num(watts / kg, 1) }) : '';
+  // Cycling: average power and W/kg from distance, D+ and time
+  $('power-hint').textContent = bikeHint(fieldNumber('bikeDist'), fieldNumber('bikeDplus') || 0, hours, fieldNumber('weight'));
 
   // Swim: pace per 100 m vs CSS
   const metres = fieldNumber('swimDist');
@@ -1652,6 +1688,14 @@ function syncMethod() {
   const race = raceFraction(Math.max(hours, 1 / 6), E);
   const k = RULES.rpe[state.rpe];
   $('rpe-hint').textContent = t('rpe_hint', { k: pct(k), race: pct(race), frac: pct(race * k) });
+}
+
+// R2b – live hint: speed, estimated average power and W/kg
+function bikeHint(km, dplus, hours, kg) {
+  const ok = (x) => Number.isFinite(x) && x > 0;
+  if (!ok(km) || !ok(hours) || !ok(kg)) return '';
+  const bp = bikePowerFor(km, dplus, hours, kg);
+  return t('power_live', { kmh: num(bp.kmh, 1), w: num(bp.watts), wkg: num(bp.watts / kg, 1) });
 }
 
 /* ---------- F19 – Triathlon panel ---------- */
@@ -1688,7 +1732,7 @@ function buildTriPanel() {
   $('tri-panel').innerHTML = `
     <p class="hint" data-i18n="tri_help"></p>
     ${seg('swim', 'swimming', panel('swim', 'swim', field('t-swim-dist') + css))}
-    ${seg('bike', 'cycling', panel('bike', 'power', field('t-bike-power')))}
+    ${seg('bike', 'cycling', panel('bike', 'power', field('t-bike-dist') + field('t-bike-dplus')))}
     ${seg('run', 'running', panel('run', 'pace', field('t-run-dist') + field('t-run-dplus')))}
     <div class="tri-trans">${field('t-t1')}${field('t-t2')}</div>
     <div class="tri-trans" id="t-hr-opts" hidden>${field('t-hrMax')}${field('t-hrRest')}</div>
@@ -1743,8 +1787,7 @@ function syncTri() {
         text = t('swim_live', { pace: paceText(pace100), pct: pct(cssSec / pace100) });
       }
     } else if (s.method === 'power') {
-      const watts = fieldNumber('t-bike-power');
-      if (ok(watts) && ok(kg)) text = t('power_live', { wkg: num(watts / kg, 1) });
+      text = bikeHint(fieldNumber('t-bike-dist'), fieldNumber('t-bike-dplus') || 0, h, kg);
     } else if (s.method === 'pace') {
       const km = fieldNumber('t-run-dist');
       const dplus = fieldNumber('t-run-dplus') || 0;
@@ -1823,7 +1866,12 @@ function effortText(e) {
       dplus: e.dplus > 0 ? t('sum_dplus', { m: num(e.dplus) }) : '',
     });
   }
-  if (e.mode === 'power') return t('sum_power', { w: num(e.watts), wkg: num(e.wPerKg, 1) });
+  if (e.mode === 'power') {
+    return t('sum_power', {
+      km: numUpTo(e.km, 1), dplus: e.dplus > 0 ? t('sum_dplus', { m: num(e.dplus) }) : '',
+      kmh: num(e.kmh, 1), w: num(e.watts), wkg: num(e.wPerKg, 1),
+    });
+  }
   if (e.mode === 'swim') return t('sum_swim', { m: num(e.swimDist), pace: paceText(e.paceSec), css: paceText(e.cssSec) });
   if (e.mode === 'hr') return t('sum_hr', { hr: num(e.hr), pct: pct(e.reserve) });
   return t('sum_rpe', { level: t(e.rpe) });
@@ -2228,7 +2276,7 @@ function buildAdvice(r, inp) {
         : t('what_pace', { pace: paceText(e.secPerKm) });
       ic = inp.sport === 'trail' ? 'trail' : 'running';
     } else if (e.mode === 'power') {
-      what = t('what_power', { w: num(e.watts), wkg: num(e.wPerKg, 1) });
+      what = t('what_power', { km: numUpTo(e.km, 1), kmh: num(e.kmh, 1), w: num(e.watts), wkg: num(e.wPerKg, 1) });
       ic = 'bolt';
     } else if (e.mode === 'swim') {
       what = t('what_swim', { pace: paceText(e.paceSec) });
@@ -2395,10 +2443,16 @@ function renderHow(r, inp) {
     } else if (ef.mode === 'power') {
       const cc = R.cyclingCost;
       formula = t('r2_power_formula', {
+        km: numUpTo(ef.km, 1), dplus: ef.dplus > 0 ? t('sum_dplus', { m: num(ef.dplus) }) : '', dur: duration(segHours),
+        kmh: num(ef.kmh, 1), flat: num(ef.flatW), climb: num(ef.climbW),
         w: num(ef.watts), kg: numUpTo(inp.weight, 1), wkg: num(ef.wPerKg, 2), cost: numUpTo(ef.cost, 1),
         base: numUpTo(cc.baseMl, 1), vo2: num(ef.vo2, 1), vo2max, frac,
       });
-      ref = t('r2_power_ref', { cost: numUpTo(cc.mlPerWatt, 1), base: numUpTo(cc.baseMl, 1) });
+      const bk = R.bikePower;
+      ref = t('r2_power_ref', {
+        cost: numUpTo(cc.mlPerWatt, 1), base: numUpTo(cc.baseMl, 1),
+        crr: numUpTo(bk.crr, 3), bike: bk.bikeKg, rho: numUpTo(bk.airDensity, 1), cda: numUpTo(bk.cda, 2), eff: numUpTo(bk.efficiency, 2),
+      });
     } else if (ef.mode === 'swim') {
       formula = t('r2_swim_formula', {
         pace: paceText(ef.paceSec), css: paceText(ef.cssSec), ratio: num(ef.speedRatio, 3), cssF: num(ef.cssFraction, 2), frac,

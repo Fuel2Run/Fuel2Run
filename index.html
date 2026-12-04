@@ -82,10 +82,14 @@
 
         <div class="row metric" data-method="power" hidden>
           <div class="field">
-            <label class="label" for="power" data-i18n="power"></label>
-            <input id="power" type="number" inputmode="numeric" min="30" max="600" step="5" value="180">
+            <label class="label" for="bikeDist" data-i18n="distance"></label>
+            <input id="bikeDist" type="number" inputmode="decimal" min="1" max="1500" step="1" value="45">
           </div>
-          <p class="hint span-2 side-hint" id="power-hint"></p>
+          <div class="field">
+            <label class="label" for="bikeDplus" data-i18n="dplus"></label>
+            <input id="bikeDplus" type="number" inputmode="numeric" min="0" max="30000" step="10" placeholder="0">
+          </div>
+          <p class="hint side-hint" id="power-hint"></p>
           <p class="hint span-3" data-i18n="power_help"></p>
         </div>
 
