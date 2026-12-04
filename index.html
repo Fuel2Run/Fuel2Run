@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fuel2Run</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400..800;1,800&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+
+  <!-- ===== Inputs panel (F1, F4, F10) ===== -->
+  <header class="hero">
+    <div class="wrap">
+      <div class="title-row">
+        <h1>Fuel2Run</h1>
+        <div class="pill-toggle small" id="lang" role="group" data-i18n-label="lang_group">
+          <button type="button" data-value="fr" aria-pressed="true">FR</button>
+          <button type="button" data-value="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+
+      <form id="form" novalidate>
+        <div class="field">
+          <span class="label" id="sport-label" data-i18n="sport"></span>
+          <div class="pill-toggle stacked" data-name="sport" role="group" aria-labelledby="sport-label">
+            <button type="button" data-value="running" aria-pressed="true"><span class="icon" data-icon="running"></span><span data-i18n="sport_running"></span></button>
+            <button type="button" data-value="trail" aria-pressed="false"><span class="icon" data-icon="trail"></span><span data-i18n="sport_trail"></span></button>
+            <button type="button" data-value="cycling" aria-pressed="false"><span class="icon" data-icon="cycling"></span><span data-i18n="sport_cycling"></span></button>
+            <button type="button" data-value="swimming" aria-pressed="false"><span class="icon" data-icon="swimming"></span><span data-i18n="sport_swimming"></span></button>
+            <button type="button" data-value="triathlon" aria-pressed="false"><span class="icon" data-icon="triathlon"></span><span data-i18n="sport_triathlon"></span></button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label" id="intensity-label" data-i18n="intensity"></span>
+          <div class="pill-toggle" data-name="intensity" role="group" aria-labelledby="intensity-label">
+            <button type="button" data-value="easy" aria-pressed="true"><span class="icon" data-icon="easy"></span><span data-i18n="int_easy"></span></button>
+            <button type="button" data-value="intense" aria-pressed="false"><span class="icon" data-icon="intense"></span><span data-i18n="int_intense"></span></button>
+            <button type="button" data-value="racing" aria-pressed="false"><span class="icon" data-icon="racing"></span><span data-i18n="int_racing"></span></button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field span-2">
+            <label class="label" for="hours" data-i18n="duration"></label>
+            <div class="duo">
+              <input id="hours" type="number" inputmode="numeric" min="0" max="48" step="1" value="1">
+              <span class="unit">h</span>
+              <input id="minutes" type="number" inputmode="numeric" min="0" max="59" step="5" value="30" data-i18n-label="minutes_label">
+              <span class="unit">min</span>
+            </div>
+          </div>
+          <div class="field">
+            <label class="label" for="temp" data-i18n="temp"></label>
+            <input id="temp" type="number" inputmode="decimal" min="-20" max="50" step="1" value="15">
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label class="label" for="weight" data-i18n="weight"></label>
+            <input id="weight" type="number" inputmode="decimal" min="30" max="200" step="0.5" value="70">
+          </div>
+          <div class="field">
+            <label class="label" for="age" data-i18n="age"></label>
+            <input id="age" type="number" inputmode="numeric" min="10" max="100" step="1" value="35">
+          </div>
+          <div class="field">
+            <label class="label" for="vo2max" data-i18n="vo2max"></label>
+            <input id="vo2max" type="number" inputmode="decimal" min="25" max="90" step="1" aria-describedby="vo2max-hint">
+          </div>
+          <p class="hint span-3" id="vo2max-hint"></p>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <span class="label" id="loading-label" data-i18n="loading"></span>
+            <div class="pill-toggle" data-name="loading" role="group" aria-labelledby="loading-label">
+              <button type="button" data-value="no" aria-pressed="true" data-i18n="no"></button>
+              <button type="button" data-value="yes" aria-pressed="false" data-i18n="yes"></button>
+            </div>
+          </div>
+          <div class="field span-2">
+            <label class="label" for="planned" data-i18n="planned"></label>
+            <div class="planned-row">
+              <input id="planned" type="number" inputmode="numeric" min="0" max="150" step="5" value="30">
+              <span class="hint" id="planned-hint"></span>
+              <button type="button" class="link" id="use-rec" data-i18n="use_rec" hidden></button>
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" class="big-button full"><span class="icon" data-icon="calc"></span><span data-i18n="calculate"></span></button>
+      </form>
+    </div>
+  </header>
+
+  <!-- ===== Results ===== -->
+  <main class="wrap">
+    <div id="message" class="message error" role="alert" hidden></div>
+
+    <section class="card welcome" id="welcome">
+      <h2 data-i18n="welcome_title"></h2>
+      <p class="welcome-text" data-i18n="welcome_text"></p>
+      <button type="button" class="big-button" id="welcome-go"><span class="icon" data-icon="intense"></span><span data-i18n="welcome_button"></span></button>
+    </section>
+
+    <div class="results" id="results" hidden>
+      <section class="card summary" id="summary" aria-live="polite"></section>
+      <section class="card plan" id="plan"></section>
+      <section class="card" id="reserves"></section>
+      <section class="card" id="timeline"></section>
+      <section class="card tips" id="alerts"></section>
+      <section class="card how" id="how"></section>
+    </div>
+
+    <p class="credit" data-i18n="footer"></p>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

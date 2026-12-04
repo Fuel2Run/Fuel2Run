@@ -1,0 +1,953 @@
+'use strict';
+
+/* =====================================================================
+   FUEL2RUN — Version 1
+   ---------------------------------------------------------------------
+   1. RULES       Reference values (PRD "Energy Spending Calculator rules")
+   2. TEXT        All French / English texts
+   3. ICONS       Small line icons (inline SVG)
+   4. CALCULATOR  Pure calculation functions (no page access)
+   5. PAGE        Reading inputs, rendering results, events
+   ===================================================================== */
+
+
+/* =====================================================================
+   1. RULES — edit these numbers to tune the model
+   ===================================================================== */
+const RULES = {
+  // R1 – VO2max (ml/kg/min): the user's value, or an estimate from age; then × sport factor
+  vo2max: {
+    refValue: 50, refAge: 35, perYear: 0.35,
+    sportFactor: { running: 1.00, trail: 1.00, cycling: 0.93, swimming: 0.85, triathlon: 0.95 },
+  },
+
+  // R2 – Sustainable share of VO2max (Péronnet endurance index):
+  //      racing = 1 − E × ln(minutes ÷ 7) ÷ 100, then × intensity factor
+  pace: {
+    enduranceIndex: 8, refMinutes: 7, min: 0.30, max: 0.95,
+    intensity: { easy: 0.70, intense: 0.88, racing: 1.00 },
+    landmarksHours: [1, 3, 6, 12],
+  },
+
+  // R3 – Weather factor by temperature (°C)
+  weather: [
+    { test: (t) => t < 5,   label: '< 5 °C',   factor: 1.05 },
+    { test: (t) => t <= 20, label: '5–20 °C',  factor: 1.00 },
+    { test: (t) => t <= 25, label: '21–25 °C', factor: 1.03 },
+    { test: (t) => t <= 30, label: '26–30 °C', factor: 1.06 },
+    { test: () => true,     label: '> 30 °C',  factor: 1.10 },
+  ],
+
+  // R4 – Energy per litre of oxygen: 4.69 kcal (all fat) to 5.05 kcal (all carbs)
+  oxygen: { kcalPerLitreFat: 4.69, kcalPerLitreCarb: 5.05 },
+
+  // R5 – Carb share ≈ share of VO2max ("crossover"), + heat bonus, − drift per hour elapsed
+  carbShare: { heatAbove: 25, heatBonus: 0.05, driftPerHour: 0.02, driftMax: 0.12, min: 0.20, max: 0.95 },
+  kcalPerGram: 4,
+
+  // R6 – Starting reserves
+  reserves: { musclePerKg: 6, musclePerKgLoaded: 9, liver: 100, liverLoaded: 120, bloodPerKg: 0.07 },
+
+  // R7 – Recommended carbs to eat during the effort (g/h)
+  intake: [
+    { test: (h) => h < 1,  label: '< 1 h',   gph: 0 },
+    { test: (h) => h <= 2, label: '1–2 h',   gph: 30 },
+    { test: (h) => h <= 3, label: '2–3 h',   gph: 60 },
+    { test: () => true,    label: '> 3 h',   gph: 75 },
+  ],
+  intakeMax: 90,
+
+  // R8 – Timeline steps (hours)
+  timeline: { shortUnderHours: 2, shortStep: 0.25, longStep: 1 },
+
+  // R9 – Alerts
+  alerts: {
+    okFrom: 0.40, tightFrom: 0.25,
+    loadingMinPerKg: 8, loadingMaxPerKg: 10, loadingDays: 2, loadingFromHours: 1.5,
+  },
+
+  // R10 – Hydration
+  hydration: {
+    base: { easy: 400, intense: 550, racing: 700 },
+    refWeight: 70, perDegree: 30, warmAbove: 20, min: 300, max: 1000, thirstUnderHours: 1,
+  },
+
+  // Allowed input ranges
+  limits: {
+    hours: [0, 48], minutes: [0, 59], temp: [-20, 50],
+    weight: [30, 200], age: [10, 100], planned: [0, 150], vo2max: [25, 90],
+  },
+  minDurationMinutes: 10,
+};
+
+
+/* =====================================================================
+   2. TEXT — French / English
+   ===================================================================== */
+const TEXT = {
+  fr: {
+    page_title: 'Fuel2Run – stratégie glucides et hydratation',
+    lang_group: 'Langue',
+    sport: 'Sport',
+    sport_running: 'Course', sport_trail: 'Trail', sport_cycling: 'Vélo',
+    sport_swimming: 'Natation', sport_triathlon: 'Triathlon',
+    intensity: 'Intensité',
+    int_easy: 'Facile', int_intense: 'Intense', int_racing: 'Compétition',
+    duration: 'Durée', minutes_label: 'Minutes',
+    temp: 'Temp. (°C)', weight: 'Poids (kg)', age: 'Âge (ans)',
+    loading: 'Recharge avant', no: 'Non', yes: 'Oui',
+    vo2max: 'VO2max (option)',
+    vo2_hint: (v) => `VO2max de course de ta montre, en ml/kg/min. Vide = estimée selon ton âge : ${v.est}.`,
+    planned: 'Glucides prévus pendant l’effort (g/h)',
+    rec_hint: (v) => `Recommandé : ${v.rec} g/h`,
+    use_rec: 'Utiliser',
+    calculate: 'Calculer',
+    welcome_title: 'Prêt à faire le plein ?',
+    welcome_text: 'Quelle stratégie d’alimentation et d’hydratation pour ta course ou ta séance ? Choisis ton sport, ta durée et ton intensité : Fuel2Run estime ta dépense, tes réserves de glucides et ton plan de ravitaillement.',
+    welcome_button: 'Calculer ma stratégie',
+    footer: 'Estimations, pas un avis médical.',
+
+    err_range: (v) => `Vérifie « ${v.field} » : entre ${v.min} et ${v.max}.`,
+    err_duration: (v) => `La durée doit être d’au moins ${v.min} minutes.`,
+
+    sum_title: 'Ta dépense d’énergie',
+    sum_kcal: 'kcal au total',
+    sum_carbs: 'de glucides brûlés',
+    sum_final: 'à l’arrivée',
+    sum_fraction: (v) => `${v.pct} de VO2max`,
+    status_ok: 'OK', status_tight: 'Juste', status_low: 'Trop bas',
+
+    plan_title: 'Ton plan',
+    before: 'Avant', during: 'Pendant',
+    plan_meal: 'Repas habituel riche en glucides 2–3 h avant le départ.',
+    plan_loading_on: (v) => `Recharge en glucides : ${v.min}–${v.max} g par jour (${v.kmin}–${v.kmax} g/kg) pendant les ${v.days} jours avant.`,
+    plan_loading_off: 'Pas de recharge en glucides prévue.',
+    plan_eat: (v) => `Manger ${v.gph} g de glucides par heure, soit ${v.total} g au total.`,
+    plan_eat_none: 'Pas d’apport en glucides prévu pendant l’effort.',
+    plan_rec: (v) => `Recommandé : ${v.rec} g/h.`,
+    plan_drink: (v) => `Boire environ ${v.ml} ml par heure, soit ${v.total} L au total.`,
+    plan_drink_thirst: (v) => `Boire selon ta soif (repère : ${v.ml} ml/h).`,
+
+    res_title: 'Tes réserves de glucides',
+    res_source: 'Réserve', res_usual: 'Habituel', res_bonus: 'Bonus recharge', res_start: 'Au départ',
+    res_muscle: 'Muscles (glycogène)', res_liver: 'Foie (glycogène)', res_blood: 'Sang (glucose)', res_total: 'Total',
+    res_note: (v) => `Soit ${v.kcal} kcal d’énergie disponible au départ, sous forme de glucides.`,
+
+    tl_title: 'Évolution de tes réserves',
+    tl_sub_short: 'Par tranche de 15 minutes, en grammes de glucides.',
+    tl_sub_long: 'Heure par heure, en grammes de glucides.',
+    tl_period: 'Période', tl_start: 'Départ', tl_burned: 'Brûlé', tl_eaten: 'Apport', tl_end: 'Reste',
+
+    al_title: 'Alertes et conseils',
+    adv_ok: (v) => `Ta stratégie tient : il te reste ${v.final} g de glucides à l’arrivée (${v.pct} de ton stock de départ).`,
+    adv_tight: (v) => `Ton stock final est juste : ${v.final} g (${v.pct} de ton stock de départ). Vise au moins ${v.target}.`,
+    adv_low: (v) => `Ton stock final est trop bas : ${v.final} g (${v.pct} de ton stock de départ). Risque de « mur » (coup de bambou).`,
+    adv_empty: (v) => `À ce rythme, tes réserves seraient vides vers ${v.time} d’effort.`,
+    adv_loading: (v) => `Fais une recharge en glucides : ${v.min}–${v.max} g par jour (${v.kmin}–${v.kmax} g/kg) pendant les ${v.days} jours avant l’épreuve.`,
+    adv_intake: (v) => `Augmente ton apport pendant l’effort à environ ${v.need} g/h (au lieu de ${v.planned} g/h) pour finir avec ${v.target} de ton stock.`,
+    adv_intake_max: (v) => `Monte ton apport au maximum conseillé : ${v.max} g/h (limite digestive).`,
+    adv_lower: (v) => `Même avec une recharge et ${v.max} g/h, ton stock resterait trop bas : baisse l’intensité ou raccourcis l’effort.`,
+    adv_gut: (v) => `Plus de ${v.max} g/h est difficile à digérer : entraîne ton estomac avant de le tenter en course.`,
+    adv_heat: 'Chaleur : ton corps brûle plus de glucides et transpire plus. Bois tôt et régulièrement.',
+    adv_short: 'Effort de moins d’une heure : bois selon ta soif.',
+
+    how_title: 'Comment est-ce calculé ?',
+    how_intro: 'Chaque chiffre vient des règles ci-dessous, appliquées à tes valeurs. Ce sont des estimations.',
+    r1: 'VO2max', r2: 'Allure tenable (% de VO2max)', r3: 'Facteur météo',
+    r4: 'Dépense d’énergie', r5: 'Part des glucides', r6: 'Réserves au départ',
+    r7: 'Apport recommandé', r8: 'Évolution', r9: 'Alertes', r10: 'Hydratation',
+    r1_est: (v) => `${v.ref} − ${v.per} × (${v.age} − ${v.refAge}) = ${v.base} ml/kg/min (estimée selon l’âge)`,
+    r1_user: (v) => `${v.base} ml/kg/min (ta valeur)`,
+    r1_sport: (v) => ` → × ${v.f} (${v.sport}) = <b>${v.value} ml/kg/min</b>`,
+    r1_ref: (v) => `Facteur sport : ${v.list}.`,
+    r2_formula: (v) => `Compétition sur ${v.dur} : 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.int}) = <b>${v.frac} de VO2max</b>`,
+    r2_ref: (v) => `${v.ints} de l’allure compétition. Indice d’endurance E = ${v.E} (amateur). Repères en compétition : ${v.marks}.`,
+    r4_formula: (v) => `Oxygène : ${v.frac} × ${v.vo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} = ${v.first} kcal/h au début → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
+    r4_ref: (v) => `1 litre d’oxygène libère ${v.fat} kcal avec les graisses, ${v.carb} kcal avec les glucides.`,
+    r5_formula: (v) => `${v.frac}${v.heat} − dérive → ${v.first} au début, ${v.last} à la fin → moyenne <b>${v.carbH} g/h</b> → <b>${v.carbTotal} g</b>`,
+    r5_heat: (v) => ` + ${v.bonus} points (chaleur > ${v.above} °C)`,
+    r5_ref: (v) => `Part des glucides ≈ % de VO2max (« crossover »). +${v.bonus} points au-dessus de ${v.above} °C ; −${v.drift} points par heure écoulée (max −${v.driftMax}) ; entre ${v.min} et ${v.max}. 1 g de glucides = ${v.kpg} kcal.`,
+    r6_ref: (v) => `Sans recharge : muscles ${v.m} g/kg, foie ${v.l} g. Avec recharge : muscles ${v.ml} g/kg, foie ${v.ll} g. Sang : ${v.b} g/kg. Suppose un repas normal 2–3 h avant.`,
+    r7_plan: (v) => `Ton plan : ${v.planned} g/h.`,
+    r7_ref: (v) => `${v.bands} · max ${v.max} g/h`,
+    r8_formula: (v) => `Pas de ${v.step}. Pour chaque pas : reste = départ − brûlé (kcal/h × part des glucides ÷ 4 × durée du pas) + apport (${v.planned} g/h × durée du pas), jamais sous 0.`,
+    r8_example: (v) => `1er pas : ${v.s} − ${v.b} + ${v.e} = ${v.r} g.`,
+    r9_formula: (v) => `Stock final ÷ stock de départ = ${v.final} ÷ ${v.start} = ${v.pct} → ${v.status}.`,
+    r9_need: (v) => `Apport pour finir à ${v.target} = (${v.carbTotal} − ${v.keep} × ${v.start}) ÷ ${v.hours} h = ${v.need} g/h (max ${v.max}).`,
+    r9_ref: (v) => `≥ ${v.ok} : OK · ${v.tight}–${v.ok} : Juste · < ${v.tight} : Trop bas.`,
+    r10_ref: (v) => `Base : Facile ${v.easy} · Intense ${v.intense} · Compétition ${v.racing} ml/h pour ${v.ref} kg, +${v.deg} ml/h par °C au-dessus de ${v.above} °C, entre ${v.min} et ${v.max} ml/h.`,
+    min15: '15 min', hour1: '1 h',
+    sources: 'Sources : indice d’endurance de Péronnet & Thibault (1989) ; concept du « crossover » (Brooks & Mercier, 1994 ; van Loon, 2001) ; équivalents énergétiques de l’oxygène (Weir, 1949) ; recommandations glucides en endurance (Burke 2011, Jeukendrup 2014) ; hydratation ACSM (Sawka, 2007). Valeurs arrondies et simplifiées.',
+  },
+
+  en: {
+    page_title: 'Fuel2Run – carb and hydration strategy',
+    lang_group: 'Language',
+    sport: 'Sport',
+    sport_running: 'Running', sport_trail: 'Trail', sport_cycling: 'Cycling',
+    sport_swimming: 'Swimming', sport_triathlon: 'Triathlon',
+    intensity: 'Intensity',
+    int_easy: 'Easy', int_intense: 'Intense', int_racing: 'Racing',
+    duration: 'Duration', minutes_label: 'Minutes',
+    temp: 'Temp. (°C)', weight: 'Weight (kg)', age: 'Age (years)',
+    loading: 'Carb loading', no: 'No', yes: 'Yes',
+    vo2max: 'VO2max (optional)',
+    vo2_hint: (v) => `Your running VO2max from your watch, in ml/kg/min. Empty = estimated from your age: ${v.est}.`,
+    planned: 'Planned carbs during the effort (g/h)',
+    rec_hint: (v) => `Recommended: ${v.rec} g/h`,
+    use_rec: 'Use',
+    calculate: 'Calculate',
+    welcome_title: 'Ready to fuel up?',
+    welcome_text: 'What fueling and hydration strategy for your race or session? Pick your sport, duration and intensity: Fuel2Run estimates your energy spending, your carb reserves and your fueling plan.',
+    welcome_button: 'Calculate my strategy',
+    footer: 'Estimates, not medical advice.',
+
+    err_range: (v) => `Check “${v.field}”: between ${v.min} and ${v.max}.`,
+    err_duration: (v) => `Duration must be at least ${v.min} minutes.`,
+
+    sum_title: 'Your energy spending',
+    sum_kcal: 'kcal in total',
+    sum_carbs: 'of carbs burned',
+    sum_final: 'at the finish',
+    sum_fraction: (v) => `${v.pct} of VO2max`,
+    status_ok: 'OK', status_tight: 'Tight', status_low: 'Too low',
+
+    plan_title: 'Your plan',
+    before: 'Before', during: 'During',
+    plan_meal: 'Usual carb-rich meal 2–3 h before the start.',
+    plan_loading_on: (v) => `Carb loading: ${v.min}–${v.max} g per day (${v.kmin}–${v.kmax} g/kg) for the ${v.days} days before.`,
+    plan_loading_off: 'No carb loading planned.',
+    plan_eat: (v) => `Eat ${v.gph} g of carbs per hour, ${v.total} g in total.`,
+    plan_eat_none: 'No carbs planned during the effort.',
+    plan_rec: (v) => `Recommended: ${v.rec} g/h.`,
+    plan_drink: (v) => `Drink about ${v.ml} ml per hour, ${v.total} L in total.`,
+    plan_drink_thirst: (v) => `Drink to thirst (guide: ${v.ml} ml/h).`,
+
+    res_title: 'Your carb reserves',
+    res_source: 'Reserve', res_usual: 'Usual', res_bonus: 'Loading bonus', res_start: 'At start',
+    res_muscle: 'Muscles (glycogen)', res_liver: 'Liver (glycogen)', res_blood: 'Blood (glucose)', res_total: 'Total',
+    res_note: (v) => `That is ${v.kcal} kcal of carb energy available at the start.`,
+
+    tl_title: 'How your reserves evolve',
+    tl_sub_short: 'In 15-minute steps, in grams of carbs.',
+    tl_sub_long: 'Hour by hour, in grams of carbs.',
+    tl_period: 'Period', tl_start: 'Start', tl_burned: 'Burned', tl_eaten: 'Eaten', tl_end: 'Left',
+
+    al_title: 'Alerts and advice',
+    adv_ok: (v) => `Your plan holds: you finish with ${v.final} g of carbs left (${v.pct} of your starting stock).`,
+    adv_tight: (v) => `Your final stock is tight: ${v.final} g (${v.pct} of your starting stock). Aim for at least ${v.target}.`,
+    adv_low: (v) => `Your final stock is too low: ${v.final} g (${v.pct} of your starting stock). Risk of hitting the wall.`,
+    adv_empty: (v) => `At this rate, your reserves would run out after about ${v.time}.`,
+    adv_loading: (v) => `Do carb loading: ${v.min}–${v.max} g of carbs per day (${v.kmin}–${v.kmax} g/kg) for the ${v.days} days before the event.`,
+    adv_intake: (v) => `Raise your intake during the effort to about ${v.need} g/h (instead of ${v.planned} g/h) to finish with ${v.target} of your stock.`,
+    adv_intake_max: (v) => `Raise your intake to the advised maximum: ${v.max} g/h (gut limit).`,
+    adv_lower: (v) => `Even with carb loading and ${v.max} g/h, your stock would stay too low: lower the intensity or shorten the effort.`,
+    adv_gut: (v) => `More than ${v.max} g/h is hard to digest: train your gut before trying it in a race.`,
+    adv_heat: 'Heat: your body burns more carbs and sweats more. Drink early and regularly.',
+    adv_short: 'Effort under one hour: drink to thirst.',
+
+    how_title: 'How is this calculated?',
+    how_intro: 'Every number comes from the rules below, applied to your values. These are estimates.',
+    r1: 'VO2max', r2: 'Sustainable pace (% of VO2max)', r3: 'Weather factor',
+    r4: 'Energy spending', r5: 'Carb share', r6: 'Starting reserves',
+    r7: 'Recommended intake', r8: 'Timeline', r9: 'Alerts', r10: 'Hydration',
+    r1_est: (v) => `${v.ref} − ${v.per} × (${v.age} − ${v.refAge}) = ${v.base} ml/kg/min (estimated from age)`,
+    r1_user: (v) => `${v.base} ml/kg/min (your value)`,
+    r1_sport: (v) => ` → × ${v.f} (${v.sport}) = <b>${v.value} ml/kg/min</b>`,
+    r1_ref: (v) => `Sport factor: ${v.list}.`,
+    r2_formula: (v) => `Race over ${v.dur}: 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.int}) = <b>${v.frac} of VO2max</b>`,
+    r2_ref: (v) => `${v.ints} of race pace. Endurance index E = ${v.E} (amateur). Race landmarks: ${v.marks}.`,
+    r4_formula: (v) => `Oxygen: ${v.frac} × ${v.vo2} × ${v.kg} kg × 60 ÷ 1000 = ${v.litres} L/h → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} = ${v.first} kcal/h at the start → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
+    r4_ref: (v) => `1 litre of oxygen releases ${v.fat} kcal from fat, ${v.carb} kcal from carbs.`,
+    r5_formula: (v) => `${v.frac}${v.heat} − drift → ${v.first} at the start, ${v.last} at the end → average <b>${v.carbH} g/h</b> → <b>${v.carbTotal} g</b>`,
+    r5_heat: (v) => ` + ${v.bonus} points (heat > ${v.above} °C)`,
+    r5_ref: (v) => `Carb share ≈ % of VO2max ("crossover"). +${v.bonus} points above ${v.above} °C; −${v.drift} points per hour elapsed (max −${v.driftMax}); between ${v.min} and ${v.max}. 1 g of carbs = ${v.kpg} kcal.`,
+    r6_ref: (v) => `Without loading: muscles ${v.m} g/kg, liver ${v.l} g. With loading: muscles ${v.ml} g/kg, liver ${v.ll} g. Blood: ${v.b} g/kg. Assumes a normal meal 2–3 h before.`,
+    r7_plan: (v) => `Your plan: ${v.planned} g/h.`,
+    r7_ref: (v) => `${v.bands} · max ${v.max} g/h`,
+    r8_formula: (v) => `Steps of ${v.step}. Each step: left = start − burned (kcal/h × carb share ÷ 4 × step length) + eaten (${v.planned} g/h × step length), never below 0.`,
+    r8_example: (v) => `1st step: ${v.s} − ${v.b} + ${v.e} = ${v.r} g.`,
+    r9_formula: (v) => `Final stock ÷ starting stock = ${v.final} ÷ ${v.start} = ${v.pct} → ${v.status}.`,
+    r9_need: (v) => `Intake to finish at ${v.target} = (${v.carbTotal} − ${v.keep} × ${v.start}) ÷ ${v.hours} h = ${v.need} g/h (max ${v.max}).`,
+    r9_ref: (v) => `≥ ${v.ok}: OK · ${v.tight}–${v.ok}: Tight · < ${v.tight}: Too low.`,
+    r10_ref: (v) => `Base: Easy ${v.easy} · Intense ${v.intense} · Racing ${v.racing} ml/h for ${v.ref} kg, +${v.deg} ml/h per °C above ${v.above} °C, between ${v.min} and ${v.max} ml/h.`,
+    min15: '15 min', hour1: '1 h',
+    sources: 'Sources: Péronnet & Thibault endurance index (1989); "crossover" concept (Brooks & Mercier, 1994; van Loon, 2001); energy equivalents of oxygen (Weir, 1949); endurance carb guidelines (Burke 2011, Jeukendrup 2014); ACSM hydration (Sawka, 2007). Values rounded and simplified.',
+  },
+};
+
+
+/* =====================================================================
+   3. ICONS — 24×24 line icons
+   ===================================================================== */
+const ICON_PATHS = {
+  running:   '<circle cx="14.5" cy="4" r="2"/><path d="M13 7.5l-2 5.5M7.5 10l5-2.5 3 4h3.5M11 13l3 3-1 5M11 13l-3 3H4.5"/>',
+  trail:     '<path d="M2.5 20l6.5-11 4 6 3-4 5.5 9z"/><path d="M7.4 11.7l1.6 1.3 1.6-1.4"/>',
+  cycling:   '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5l4-7h6.5l2.5 7M9.5 9.5l3.5 7h-7.5M16 9.5l-1.5-4H12"/>',
+  swimming:  '<circle cx="17" cy="6" r="2"/><path d="M4 13l5-4 3 3 3-2"/><path d="M2 18c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5"/>',
+  triathlon: '<path d="M7 3l5 7 5-7"/><circle cx="12" cy="15" r="5"/><path d="M12 12.5v5"/>',
+  easy:      '<path d="M5 19c0-8 6-14 14-14 0 8-6 14-14 14z"/><path d="M5 19l7-7"/>',
+  intense:   '<path d="M12 3c.5 3 4.5 5 4.5 10a4.5 4.5 0 0 1-9 0c0-2 1-3.5 2-4.5 0 1.8.8 3 2 3.5-.5-2.5-.5-5.5.5-9z"/>',
+  racing:    '<path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/>',
+  clock:     '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  drop:      '<path d="M12 3l5.5 7.5a6.5 6.5 0 1 1-11 0z"/>',
+  battery:   '<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6.5 10.5v3M10 10.5v3"/>',
+  fork:      '<path d="M7 3v7a2 2 0 0 0 4 0V3M9 12v9M17 3c-2 1-3 4-3 8h3v10"/>',
+  calendar:  '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  meal:      '<circle cx="12" cy="13" r="7"/><circle cx="12" cy="13" r="3.5"/><path d="M12 3v2"/>',
+  trend:     '<path d="M3 7l6 6 4-4 8 8"/><path d="M21 11v6h-6"/>',
+  ok:        '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
+  tight:     '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+  low:       '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 7.5v6M12 16.3v.3"/>',
+  info:      '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7v.3"/>',
+  calc:      '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7M8.5 11.5h1M14.5 11.5h1M8.5 15.5h1M14.5 15.5h1"/>',
+  chevron:   '<path d="M6 9l6 6 6-6"/>',
+  thermo:    '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/>',
+};
+
+function icon(name, extraClass) {
+  const cls = extraClass ? `icon ${extraClass}` : 'icon';
+  return `<span class="${cls}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name] || ''}</svg></span>`;
+}
+
+
+/* =====================================================================
+   4. CALCULATOR — pure functions
+   ===================================================================== */
+function clamp(x, min, max) { return Math.min(max, Math.max(min, x)); }
+
+// R1 – VO2max used for the sport
+function vo2maxFor(sport, age, userValue) {
+  const v = RULES.vo2max;
+  const estimate = v.refValue - v.perYear * (age - v.refAge);
+  const base = userValue === null ? estimate : userValue;
+  const factor = v.sportFactor[sport];
+  return { estimate, estimated: userValue === null, base, factor, value: base * factor };
+}
+
+// R2 – Share of VO2max you can hold in a race of this duration
+function raceFraction(hours) {
+  const p = RULES.pace;
+  return clamp(1 - (p.enduranceIndex * Math.log((hours * 60) / p.refMinutes)) / 100, p.min, p.max);
+}
+
+function weatherBand(temp) {
+  return RULES.weather.find((b) => b.test(temp));
+}
+
+// R5 – Carb share at a given moment of the effort
+function carbShareAt(fraction, temp, elapsedHours) {
+  const c = RULES.carbShare;
+  const hot = temp > c.heatAbove;
+  const drift = Math.min(c.driftMax, c.driftPerHour * elapsedHours);
+  return clamp(fraction + (hot ? c.heatBonus : 0) - drift, c.min, c.max);
+}
+
+// R4 – kcal per litre of oxygen, depending on the fuel mix
+function kcalPerLitre(carbShare) {
+  const o = RULES.oxygen;
+  return o.kcalPerLitreFat + (o.kcalPerLitreCarb - o.kcalPerLitreFat) * carbShare;
+}
+
+// R4 + R5 + R8 – energy and carbs burned, step by step (share drifts over time)
+function buildSteps(hours, fraction, vo2, weight, temp, weatherFactor) {
+  const t = RULES.timeline;
+  const step = hours < t.shortUnderHours ? t.shortStep : t.longStep;
+  const litresPerHour = (fraction * vo2 * weight * 60) / 1000;
+  const steps = [];
+  let time = 0;
+  while (hours - time > 1e-9) {
+    const len = Math.min(step, hours - time);
+    const share = carbShareAt(fraction, temp, time + len / 2);
+    const kcalPerHour = litresPerHour * kcalPerLitre(share) * weatherFactor;
+    const carbPerHour = (kcalPerHour * share) / RULES.kcalPerGram;
+    steps.push({ from: time, to: time + len, len, share, kcalPerHour, carbPerHour, kcal: kcalPerHour * len, burned: carbPerHour * len });
+    time += len;
+  }
+  return { step, litresPerHour, steps };
+}
+
+function reservesFor(weight, loading) {
+  const r = RULES.reserves;
+  const muscle = (loading ? r.musclePerKgLoaded : r.musclePerKg) * weight;
+  const liver = loading ? r.liverLoaded : r.liver;
+  const blood = r.bloodPerKg * weight;
+  return { muscle, liver, blood, total: muscle + liver + blood };
+}
+
+function recommendedIntake(hours) {
+  return RULES.intake.find((b) => b.test(hours)).gph;
+}
+
+function statusFor(ratio) {
+  if (ratio >= RULES.alerts.okFrom) return 'ok';
+  if (ratio >= RULES.alerts.tightFrom) return 'tight';
+  return 'low';
+}
+
+// R8 – step-by-step evolution of the carb stock
+function simulate(startStock, steps, eatPerHour) {
+  const rows = [];
+  let stock = startStock;
+  let emptyAt = null;
+  steps.forEach((s) => {
+    const eaten = eatPerHour * s.len;
+    const raw = stock - s.burned + eaten;
+    if (raw <= 0 && emptyAt === null && s.burned > eaten) {
+      emptyAt = s.from + s.len * (stock / (s.burned - eaten));
+    }
+    const end = Math.max(0, raw);
+    rows.push({ from: s.from, to: s.to, start: stock, burned: s.burned, eaten, end });
+    stock = end;
+  });
+  return { rows, final: stock, emptyAt };
+}
+
+function hydrationFor(intensity, weight, temp) {
+  const h = RULES.hydration;
+  const base = h.base[intensity];
+  const degreesAbove = Math.max(0, temp - h.warmAbove);
+  const raw = (base * weight) / h.refWeight + h.perDegree * degreesAbove;
+  return { base, degreesAbove, raw, mlPerHour: Math.min(h.max, Math.max(h.min, raw)) };
+}
+
+function calculate(inp) {
+  const hours = inp.hours + inp.minutes / 60;
+
+  const vo2 = vo2maxFor(inp.sport, inp.age, inp.vo2max);                 // R1
+  const raceF = raceFraction(hours);                                     // R2
+  const intensityFactor = RULES.pace.intensity[inp.intensity];
+  const fraction = raceF * intensityFactor;
+  const weather = weatherBand(inp.temp);                                 // R3
+  const burn = buildSteps(hours, fraction, vo2.value, inp.weight, inp.temp, weather.factor); // R4 + R5
+  const kcalTotal = burn.steps.reduce((sum, s) => sum + s.kcal, 0);
+  const carbTotal = burn.steps.reduce((sum, s) => sum + s.burned, 0);
+  const kcalPerHour = kcalTotal / hours;
+  const carbPerHour = carbTotal / hours;
+  const firstStep = burn.steps[0];
+  const lastStep = burn.steps[burn.steps.length - 1];
+  const hot = inp.temp > RULES.carbShare.heatAbove;
+
+  const usual = reservesFor(inp.weight, false);                          // R6
+  const loaded = reservesFor(inp.weight, true);
+  const start = inp.loading ? loaded : usual;
+
+  const recommended = recommendedIntake(hours);                          // R7
+  const sim = simulate(start.total, burn.steps, inp.planned);            // R8
+  sim.step = burn.step;
+
+  const ratio = sim.final / start.total;                                 // R9
+  const status = statusFor(ratio);
+  const keepShare = 1 - RULES.alerts.okFrom;
+  const neededRaw = (carbTotal - keepShare * start.total) / hours;
+  const needed = Math.min(RULES.intakeMax, Math.max(0, neededRaw));
+  const best = simulate(loaded.total, burn.steps, RULES.intakeMax);
+  const bestStatus = statusFor(best.final / loaded.total);
+
+  const hydration = hydrationFor(inp.intensity, inp.weight, inp.temp);   // R10
+
+  return {
+    hours, vo2, raceF, intensityFactor, fraction, weather, burn, firstStep, lastStep, hot,
+    kcalPerHour, kcalTotal, carbPerHour, carbTotal, usual, loaded, start,
+    recommended, sim, ratio, status, keepShare, neededRaw, needed, bestStatus,
+    hydration,
+  };
+}
+
+
+/* =====================================================================
+   5. PAGE
+   ===================================================================== */
+const state = {
+  lang: 'fr',
+  sport: 'running',
+  intensity: 'easy',
+  loading: 'no',
+  calculated: false,
+  plannedTouched: false,
+};
+
+const $ = (id) => document.getElementById(id);
+const FIELDS = ['hours', 'minutes', 'temp', 'weight', 'age', 'vo2max', 'planned'];
+const OPTIONAL = ['vo2max'];
+
+/* ---------- Text helpers ---------- */
+function t(key, vars) {
+  const value = TEXT[state.lang][key];
+  if (typeof value === 'function') return value(vars || {});
+  return value === undefined ? key : value;
+}
+
+function localeCode() { return state.lang === 'fr' ? 'fr-FR' : 'en-GB'; }
+
+// Fixed number of decimals
+function num(n, decimals = 0) {
+  return new Intl.NumberFormat(localeCode(), {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(n);
+}
+
+// Up to n decimals (10.5 → "10,5", 9 → "9")
+function numUpTo(n, decimals = 2) {
+  return new Intl.NumberFormat(localeCode(), { maximumFractionDigits: decimals }).format(n);
+}
+
+function pct(ratio) {
+  return new Intl.NumberFormat(localeCode(), { style: 'percent', maximumFractionDigits: 0 }).format(ratio);
+}
+
+function duration(hours) {
+  const total = Math.round(hours * 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m} min`;
+  return m ? `${h} h ${String(m).padStart(2, '0')}` : `${h} h`;
+}
+
+function clock(hours) {
+  const total = Math.round(hours * 60);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/* ---------- Static texts / language ---------- */
+function applyStaticTexts() {
+  document.documentElement.lang = state.lang;
+  document.title = t('page_title');
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-label]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.dataset.i18nLabel));
+  });
+}
+
+function fillStaticIcons() {
+  document.querySelectorAll('[data-icon]').forEach((el) => {
+    el.outerHTML = icon(el.dataset.icon);
+  });
+}
+
+/* ---------- Reading inputs ---------- */
+function readInputs() {
+  const values = {};
+  const errors = [];
+  const labels = { hours: 'duration', minutes: 'duration', temp: 'temp', weight: 'weight', age: 'age', vo2max: 'vo2max', planned: 'planned' };
+
+  FIELDS.forEach((id) => {
+    const el = $(id);
+    const raw = el.value.trim().replace(',', '.');
+    if (raw === '' && OPTIONAL.includes(id)) {
+      el.setAttribute('aria-invalid', 'false');
+      values[id] = null;
+      return;
+    }
+    const value = raw === '' && (id === 'hours' || id === 'minutes') ? 0 : Number(raw);
+    const [min, max] = RULES.limits[id];
+    const bad = (raw === '' && id !== 'hours' && id !== 'minutes') || !Number.isFinite(value) || value < min || value > max;
+    el.setAttribute('aria-invalid', bad ? 'true' : 'false');
+    if (bad) errors.push(t('err_range', { field: t(labels[id]), min: num(min), max: num(max) }));
+    values[id] = value;
+  });
+
+  if (!errors.length && values.hours * 60 + values.minutes < RULES.minDurationMinutes) {
+    errors.push(t('err_duration', { min: RULES.minDurationMinutes }));
+    $('hours').setAttribute('aria-invalid', 'true');
+    $('minutes').setAttribute('aria-invalid', 'true');
+  }
+
+  return {
+    errors,
+    inp: {
+      sport: state.sport,
+      intensity: state.intensity,
+      loading: state.loading === 'yes',
+      hours: values.hours,
+      minutes: values.minutes,
+      temp: values.temp,
+      weight: values.weight,
+      age: values.age,
+      vo2max: values.vo2max,
+      planned: values.planned,
+    },
+  };
+}
+
+/* ---------- Planned carbs: pre-filled with the recommendation (R7) ---------- */
+function currentHours() {
+  const h = Number($('hours').value.replace(',', '.')) || 0;
+  const m = Number($('minutes').value.replace(',', '.')) || 0;
+  return h + m / 60;
+}
+
+function syncPlanned() {
+  const rec = recommendedIntake(currentHours());
+  if (!state.plannedTouched) $('planned').value = rec;
+  $('planned-hint').textContent = t('rec_hint', { rec });
+  $('use-rec').hidden = Number($('planned').value) === rec;
+
+  // VO2max: empty = estimated from age (R1)
+  const age = Number($('age').value.replace(',', '.'));
+  const r = RULES.vo2max;
+  const estimate = Number.isFinite(age) && age > 0 ? r.refValue - r.perYear * (age - r.refAge) : r.refValue;
+  $('vo2max').placeholder = num(estimate, 0);
+  $('vo2max-hint').textContent = t('vo2_hint', { est: num(estimate, 0) });
+}
+
+/* ---------- Rendering ---------- */
+function badge(status) {
+  return `<span class="badge ${status}">${icon(status)}${t('status_' + status)}</span>`;
+}
+
+function renderSummary(r, inp) {
+  const s = r.status;
+  $('summary').innerHTML = `
+    <div class="card-head">
+      <h2>${icon('intense')}${t('sum_title')}</h2>
+      ${badge(s)}
+    </div>
+    <p class="sub">${t('sport_' + inp.sport)} · ${t('int_' + inp.intensity)} · ${duration(r.hours)} · ${numUpTo(inp.temp, 1)} °C · ${t('sum_fraction', { pct: pct(r.fraction) })}</p>
+    <div class="big-stats">
+      <div class="big">${icon('intense')}<div><span class="big-num">${num(r.kcalTotal)}</span><span class="big-label">${t('sum_kcal')}</span></div></div>
+      <div class="big">${icon('battery')}<div><span class="big-num">${num(r.carbTotal)}<small>g</small></span><span class="big-label">${t('sum_carbs')}</span></div></div>
+    </div>
+    <ul class="stats">
+      <li>${icon('clock')}<span><b>${num(r.kcalPerHour)}</b> kcal/h</span></li>
+      <li>${icon('clock')}<span><b>${num(r.carbPerHour)}</b> g/h</span></li>
+      <li class="c-${s}">${icon(s)}<span><b>${pct(r.ratio)}</b> ${t('sum_final')}</span></li>
+    </ul>`;
+}
+
+function loadingVars(weight) {
+  const a = RULES.alerts;
+  return {
+    min: num(a.loadingMinPerKg * weight), max: num(a.loadingMaxPerKg * weight),
+    kmin: a.loadingMinPerKg, kmax: a.loadingMaxPerKg, days: a.loadingDays,
+  };
+}
+
+function renderPlan(r, inp) {
+  const before = [
+    `<li>${icon('meal')}<span>${t('plan_meal')}</span></li>`,
+    inp.loading
+      ? `<li>${icon('calendar')}<span>${t('plan_loading_on', loadingVars(inp.weight))}</span></li>`
+      : `<li>${icon('calendar')}<span class="muted">${t('plan_loading_off')}</span></li>`,
+  ];
+
+  const recNote = inp.planned !== r.recommended ? ` <span class="muted">${t('plan_rec', { rec: r.recommended })}</span>` : '';
+  const eat = inp.planned > 0
+    ? t('plan_eat', { gph: num(inp.planned), total: num(inp.planned * r.hours) })
+    : t('plan_eat_none');
+  const ml = num(Math.round(r.hydration.mlPerHour / 10) * 10);
+  const drink = r.hours < RULES.hydration.thirstUnderHours
+    ? t('plan_drink_thirst', { ml })
+    : t('plan_drink', { ml, total: num((r.hydration.mlPerHour * r.hours) / 1000, 1) });
+
+  $('plan').innerHTML = `
+    <div class="card-head"><h2>${icon('fork')}${t('plan_title')}</h2>${badge(r.status)}</div>
+    <div class="groups">
+      <div class="group"><h3>${t('before')}</h3><ul>${before.join('')}</ul></div>
+      <div class="group"><h3>${t('during')}</h3><ul>
+        <li>${icon('fork')}<span>${eat}${recNote}</span></li>
+        <li>${icon('drop')}<span>${drink}</span></li>
+      </ul></div>
+    </div>`;
+}
+
+function renderReserves(r, inp) {
+  const rows = [
+    ['res_muscle', 'muscle'],
+    ['res_liver', 'liver'],
+    ['res_blood', 'blood'],
+    ['res_total', 'total'],
+  ];
+  const kcal = (g) => `<span class="kcal">${num(g * RULES.kcalPerGram)} kcal</span>`;
+  const body = rows.map(([label, key]) => {
+    const usual = r.usual[key];
+    const bonus = inp.loading ? r.loaded[key] - r.usual[key] : 0;
+    const start = r.start[key];
+    const dec = key === 'blood' ? 1 : 0;
+    return `<tr class="${key === 'total' ? 'total' : ''}">
+      <td>${t(label)}</td>
+      <td>${num(usual, dec)} g</td>
+      <td class="${bonus > 0 ? 'plus' : 'minus'}">${bonus > 0 ? '+' + num(bonus) : '0'} g</td>
+      <td>${num(start, dec)} g${kcal(start)}</td>
+    </tr>`;
+  }).join('');
+
+  $('reserves').innerHTML = `
+    <h2>${icon('battery')}${t('res_title')}</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>${t('res_source')}</th><th>${t('res_usual')}</th><th>${t('res_bonus')}</th><th>${t('res_start')}</th></tr></thead>
+      <tbody>${body}</tbody>
+    </table></div>
+    <p class="sub">${t('res_note', { kcal: num(r.start.total * RULES.kcalPerGram) })}</p>`;
+}
+
+function renderTimeline(r) {
+  const startTotal = r.start.total;
+  const last = r.sim.rows.length - 1;
+  const dec = r.sim.step < 1 ? 1 : 0; // short steps: show 1 decimal so rows add up
+  const body = r.sim.rows.map((row, i) => {
+    const st = statusFor(row.end / startTotal);
+    const width = Math.max(0, Math.min(100, (row.end / startTotal) * 100));
+    return `<tr class="${i === last ? 'final ' + st : ''}">
+      <td>${clock(row.from)}–${clock(row.to)}</td>
+      <td>${num(row.start)}</td>
+      <td class="minus">−${num(row.burned, dec)}</td>
+      <td class="plus">+${num(row.eaten, dec)}</td>
+      <td class="end-cell"><span class="c-${st}">${num(row.end)} g</span><div class="bar"><div class="bar-fill ${st}" style="width:${width.toFixed(1)}%"></div></div></td>
+    </tr>`;
+  }).join('');
+
+  const sub = r.sim.step < 1 ? t('tl_sub_short') : t('tl_sub_long');
+  $('timeline').innerHTML = `
+    <div class="card-head"><h2>${icon('trend')}${t('tl_title')}</h2>${badge(r.status)}</div>
+    <p class="sub">${sub}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>${t('tl_period')}</th><th>${t('tl_start')}</th><th>${t('tl_burned')}</th><th>${t('tl_eaten')}</th><th>${t('tl_end')}</th></tr></thead>
+      <tbody>${body}</tbody>
+    </table></div>`;
+}
+
+function buildAdvice(r, inp) {
+  const items = [];
+  const target = pct(RULES.alerts.okFrom);
+  const base = { final: num(r.sim.final), pct: pct(r.ratio), target };
+  items.push({ kind: r.status, icon: r.status, text: t('adv_' + r.status, base) });
+
+  if (r.sim.emptyAt !== null) {
+    items.push({ kind: 'low', icon: 'clock', text: t('adv_empty', { time: duration(r.sim.emptyAt) }) });
+  }
+
+  if (r.status !== 'ok') {
+    if (!inp.loading && r.hours >= RULES.alerts.loadingFromHours) {
+      items.push({ kind: r.status, icon: 'calendar', text: t('adv_loading', loadingVars(inp.weight)) });
+    }
+    if (r.neededRaw > RULES.intakeMax) {
+      if (inp.planned < RULES.intakeMax) {
+        items.push({ kind: r.status, icon: 'fork', text: t('adv_intake_max', { max: RULES.intakeMax }) });
+      }
+    } else if (Math.round(r.needed) > inp.planned) {
+      items.push({ kind: r.status, icon: 'fork', text: t('adv_intake', { need: num(r.needed), planned: num(inp.planned), target }) });
+    }
+    if (r.bestStatus === 'low') {
+      items.push({ kind: 'low', icon: 'easy', text: t('adv_lower', { max: RULES.intakeMax }) });
+    }
+  }
+
+  if (inp.planned > RULES.intakeMax) {
+    items.push({ kind: 'tight', icon: 'tight', text: t('adv_gut', { max: RULES.intakeMax }) });
+  }
+  if (r.hot) items.push({ kind: 'info', icon: 'thermo', text: t('adv_heat') });
+  if (r.hours < RULES.hydration.thirstUnderHours) items.push({ kind: 'info', icon: 'drop', text: t('adv_short') });
+
+  return items;
+}
+
+function renderAlerts(r, inp) {
+  const list = buildAdvice(r, inp)
+    .map((a) => `<li class="${a.kind}">${icon(a.icon)}<span>${a.text}</span></li>`)
+    .join('');
+  $('alerts').innerHTML = `<h2>${icon('info')}${t('al_title')}</h2><ul class="tips-list">${list}</ul>`;
+}
+
+function renderHow(r, inp) {
+  const R = RULES;
+  const wasOpen = $('how').querySelector('details')?.open || false;
+  const ruleItem = (code, name, formula, ref) =>
+    `<li><span class="code">${code}</span><span class="name">${name}</span>
+      <div class="formula">${formula}</div>${ref ? `<div class="ref">${ref}</div>` : ''}</li>`;
+
+  const pct1 = (x) => new Intl.NumberFormat(localeCode(), { style: 'percent', maximumFractionDigits: 1 }).format(x);
+  const points = (x) => num(x * 100);
+
+  // R1 – VO2max
+  const v = R.vo2max;
+  const r1 = (r.vo2.estimated
+    ? t('r1_est', { ref: num(v.refValue), per: numUpTo(v.perYear), age: num(inp.age), refAge: v.refAge, base: numUpTo(r.vo2.base, 1) })
+    : t('r1_user', { base: numUpTo(r.vo2.base, 1) }))
+    + t('r1_sport', { f: num(r.vo2.factor, 2), sport: t('sport_' + inp.sport), value: numUpTo(r.vo2.value, 1) });
+  const r1ref = t('r1_ref', {
+    list: Object.keys(v.sportFactor).map((s) => `${t('sport_' + s)} × ${num(v.sportFactor[s], 2)}`).join(' · '),
+  });
+
+  // R2 – sustainable pace
+  const p = R.pace;
+  const r2 = t('r2_formula', {
+    dur: duration(r.hours), E: p.enduranceIndex, min: numUpTo(r.hours * 60, 0), ref: p.refMinutes,
+    race: pct1(r.raceF), k: num(r.intensityFactor, 2), int: t('int_' + inp.intensity), frac: pct1(r.fraction),
+  });
+  const r2ref = t('r2_ref', {
+    ints: ['easy', 'intense', 'racing'].map((i) => `${t('int_' + i)} ${pct(p.intensity[i])}`).join(' · '),
+    E: p.enduranceIndex,
+    marks: p.landmarksHours.map((h) => `${h} h → ${pct(raceFraction(h))}`).join(' · '),
+  });
+
+  // R3 – weather
+  const r3 = `${numUpTo(inp.temp, 1)} °C → <b>× ${num(r.weather.factor, 2)}</b>`;
+  const r3ref = R.weather.map((b) => `${b.label} × ${num(b.factor, 2)}`).join(' · ');
+
+  // R4 – energy
+  const o = R.oxygen;
+  const r4 = t('r4_formula', {
+    frac: pct1(r.fraction), vo2: numUpTo(r.vo2.value, 1), kg: numUpTo(inp.weight, 1),
+    litres: num(r.burn.litresPerHour), fat: num(o.kcalPerLitreFat, 2), diff: num(o.kcalPerLitreCarb - o.kcalPerLitreFat, 2),
+    weather: num(r.weather.factor, 2), first: num(r.firstStep.kcalPerHour), avg: num(r.kcalPerHour), total: num(r.kcalTotal),
+  });
+  const r4ref = t('r4_ref', { fat: num(o.kcalPerLitreFat, 2), carb: num(o.kcalPerLitreCarb, 2) });
+
+  // R5 – carb share with drift
+  const c = R.carbShare;
+  const heatPart = r.hot ? t('r5_heat', { bonus: points(c.heatBonus), above: c.heatAbove }) : '';
+  const r5 = t('r5_formula', {
+    frac: pct1(r.fraction), heat: heatPart, first: pct(r.firstStep.share), last: pct(r.lastStep.share),
+    carbH: num(r.carbPerHour), carbTotal: num(r.carbTotal),
+  });
+  const r5ref = t('r5_ref', {
+    bonus: points(c.heatBonus), above: c.heatAbove, drift: points(c.driftPerHour), driftMax: points(c.driftMax),
+    min: pct(c.min), max: pct(c.max), kpg: R.kcalPerGram,
+  });
+
+  // R6
+  const mpk = inp.loading ? R.reserves.musclePerKgLoaded : R.reserves.musclePerKg;
+  const r6 = `${t('res_muscle')} ${num(mpk)} × ${numUpTo(inp.weight, 1)} = ${num(r.start.muscle)} g + ${t('res_liver')} ${num(r.start.liver)} g + ${t('res_blood')} ${numUpTo(R.reserves.bloodPerKg)} × ${numUpTo(inp.weight, 1)} = ${num(r.start.blood, 1)} g = <b>${num(r.start.total)} g</b> × ${R.kcalPerGram} = <b>${num(r.start.total * R.kcalPerGram)} kcal</b>`;
+  const r6ref = t('r6_ref', {
+    m: R.reserves.musclePerKg, l: R.reserves.liver, ml: R.reserves.musclePerKgLoaded,
+    ll: R.reserves.liverLoaded, b: numUpTo(R.reserves.bloodPerKg),
+  });
+
+  // R7
+  const r7 = `${duration(r.hours)} → <b>${r.recommended} g/h</b>. ${t('r7_plan', { planned: num(inp.planned) })}`;
+  const r7ref = t('r7_ref', { bands: R.intake.map((b) => `${b.label} → ${b.gph}`).join(' · '), max: R.intakeMax });
+
+  // R8
+  const first = r.sim.rows[0];
+  const r8 = t('r8_formula', { step: r.sim.step < 1 ? t('min15') : t('hour1'), carbH: num(r.carbPerHour, 1), planned: num(inp.planned) })
+    + ' ' + t('r8_example', { s: num(first.start), b: num(first.burned, 1), e: num(first.eaten, 1), r: num(first.end) });
+
+  // R9
+  const r9 = t('r9_formula', { final: num(r.sim.final), start: num(r.start.total), pct: pct(r.ratio), status: `<b class="c-${r.status}">${t('status_' + r.status)}</b>` })
+    + '<br>' + t('r9_need', {
+      target: pct(R.alerts.okFrom), carbTotal: num(r.carbTotal), keep: pct(r.keepShare),
+      start: num(r.start.total), hours: numUpTo(r.hours, 2), need: num(r.needed), max: R.intakeMax,
+    });
+  const r9ref = t('r9_ref', { ok: pct(R.alerts.okFrom), tight: pct(R.alerts.tightFrom) });
+
+  // R10
+  const h = r.hydration;
+  const r10 = `${num(h.base)} × ${numUpTo(inp.weight, 1)} ÷ ${R.hydration.refWeight} + ${R.hydration.perDegree} × ${numUpTo(h.degreesAbove, 1)} °C = ${num(h.raw)} → <b>${num(h.mlPerHour)} ml/h</b>`;
+  const r10ref = t('r10_ref', {
+    easy: R.hydration.base.easy, intense: R.hydration.base.intense, racing: R.hydration.base.racing,
+    ref: R.hydration.refWeight, deg: R.hydration.perDegree, above: R.hydration.warmAbove,
+    min: num(R.hydration.min), max: num(R.hydration.max),
+  });
+
+  $('how').innerHTML = `
+    <details${wasOpen ? ' open' : ''}>
+      <summary>${icon('calc')}<span>${t('how_title')}</span>${icon('chevron', 'chev')}</summary>
+      <p class="sub">${t('how_intro')}</p>
+      <ol class="rules">
+        ${ruleItem('R1', t('r1'), r1, r1ref)}
+        ${ruleItem('R2', t('r2'), r2, r2ref)}
+        ${ruleItem('R3', t('r3'), r3, r3ref)}
+        ${ruleItem('R4', t('r4'), r4, r4ref)}
+        ${ruleItem('R5', t('r5'), r5, r5ref)}
+        ${ruleItem('R6', t('r6'), r6, r6ref)}
+        ${ruleItem('R7', t('r7'), r7, r7ref)}
+        ${ruleItem('R8', t('r8'), r8)}
+        ${ruleItem('R9', t('r9'), r9, r9ref)}
+        ${ruleItem('R10', t('r10'), r10, r10ref)}
+      </ol>
+      <p class="sources">${t('sources')}</p>
+    </details>`;
+}
+
+function showMessage(text) {
+  const box = $('message');
+  box.textContent = text || '';
+  box.hidden = !text;
+}
+
+function run() {
+  const { errors, inp } = readInputs();
+  if (errors.length) {
+    showMessage(errors[0]);
+    $('results').hidden = true;
+    $('welcome').hidden = state.calculated;
+    return;
+  }
+  showMessage('');
+  const r = calculate(inp);
+  renderSummary(r, inp);
+  renderPlan(r, inp);
+  renderReserves(r, inp);
+  renderTimeline(r);
+  renderAlerts(r, inp);
+  renderHow(r, inp);
+  $('welcome').hidden = true;
+  $('results').hidden = false;
+  state.calculated = true;
+}
+
+function refresh() {
+  syncPlanned();
+  if (state.calculated) run();
+}
+
+/* ---------- Events ---------- */
+function setupToggles() {
+  document.querySelectorAll('.pill-toggle[data-name]').forEach((group) => {
+    group.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      group.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      state[group.dataset.name] = btn.dataset.value;
+      refresh();
+    });
+  });
+
+  $('lang').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn || btn.dataset.value === state.lang) return;
+    $('lang').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    state.lang = btn.dataset.value;
+    applyStaticTexts();
+    refresh();
+  });
+}
+
+function setupInputs() {
+  FIELDS.forEach((id) => {
+    $(id).addEventListener('input', () => {
+      if (id === 'planned') state.plannedTouched = true;
+      refresh();
+    });
+  });
+
+  $('use-rec').addEventListener('click', () => {
+    state.plannedTouched = false;
+    refresh();
+  });
+
+  $('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    syncPlanned();
+    run();
+  });
+
+  $('welcome-go').addEventListener('click', () => {
+    syncPlanned();
+    run();
+  });
+}
+
+function init() {
+  fillStaticIcons();
+  applyStaticTexts();
+  setupToggles();
+  setupInputs();
+  syncPlanned();
+}
+
+init();
