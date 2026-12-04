@@ -389,6 +389,109 @@ tr.final.low td { background: var(--low-soft); }
 
 .credit { margin-top: 20px; text-align: center; font-size: 0.78rem; color: var(--muted); }
 
+/* =========================================================
+   Version 2
+   ========================================================= */
+.link { display: inline-flex; align-items: center; gap: 0.3em; }
+.link:disabled { opacity: 0.4; cursor: default; text-decoration: none; }
+.reset-row { margin-top: 10px; text-align: center; }
+.reset-row .link { color: var(--muted); font-weight: 600; }
+.head-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.print-only { display: none; }
+
+/* F17 – range table in the summary */
+.range { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.range h3, .whatif .label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+}
+.range-table { font-size: 0.88rem; }
+.range-table th.mid, .range-table td.mid { background: var(--page); font-weight: 700; }
+.range-table td .icon { width: 1em; height: 1em; }
+.range .hint { margin-top: 6px; font-size: 0.76rem; }
+
+/* F12 – loading table in the plan card */
+.group .lp { grid-column: 1 / -1; margin-top: -2px; }
+.lp table { font-size: 0.84rem; }
+.lp th, .lp td { border-color: var(--green-line); }
+.lp th:last-child, .lp td:last-child { text-align: left; white-space: normal; color: var(--muted); }
+.lp td { font-weight: 500; }
+
+/* F11 – chart */
+.chart { position: relative; margin-top: 10px; }
+.chart svg { display: block; overflow: visible; }
+.chart .z-low { fill: var(--low-soft); }
+.chart .z-tight { fill: var(--tight-soft); }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .tick { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.chart .band { fill: var(--green); fill-opacity: 0.16; }
+.chart .line { fill: none; stroke: var(--green-dark); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--green-dark); stroke: var(--white); stroke-width: 2; }
+.chart .val { font-size: 12px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.chart .val-sub { font-size: 11px; font-weight: 700; }
+.chart .val-sub.c-ok { fill: var(--ok-ink); }
+.chart .val-sub.c-tight { fill: var(--tight-ink); }
+.chart .val-sub.c-low { fill: var(--low-ink); }
+.chart .cross { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.5; }
+.chart .cross-dot { fill: var(--white); stroke: var(--green-dark); stroke-width: 2.5; }
+.chart .hit { fill: transparent; cursor: crosshair; touch-action: pan-y; }
+.chart-tip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  background: var(--white);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.chart-tip .muted { color: var(--muted); }
+.chart-tip .icon { width: 1em; height: 1em; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+.lg { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 16px; height: 10px; border-radius: 2px; }
+.sw.line { height: 2px; background: var(--green-dark); }
+.sw.band { background: rgba(46, 134, 86, 0.16); }
+.sw.tight { background: var(--tight-soft); border: 1px solid var(--tight-line); }
+.sw.low { background: var(--low-soft); border: 1px solid var(--low-line); }
+
+/* Sliders: F13 what-if + F18 hypotheses */
+.slider-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.slider-head output { font-weight: 700; font-size: 0.86rem; text-align: right; font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; margin: 6px 0 2px; accent-color: var(--green); cursor: pointer; }
+.whatif {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--green-soft);
+  border: 1px solid var(--green-line);
+  border-radius: var(--radius-small);
+}
+.whatif .slider-head output { font-size: 1rem; color: var(--green-dark); }
+.hyp .slider { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.hyp .slider .label { color: var(--ink); }
+.hyp-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--page);
+  border-radius: var(--radius-small);
+  font-size: 0.92rem;
+}
+
 /* ---------- Desktop: 2 columns ---------- */
 @media (min-width: 860px) {
   .page {
@@ -401,9 +504,9 @@ tr.final.low td { background: var(--low-soft); }
       "controls summary"
       "message  message"
       "plan     plan"
-      "reserves reserves"
       "timeline timeline"
-      "alerts   alerts"
+      "alerts   hyp"
+      "reserves reserves"
       "how      how"
       "credit   credit";
     gap: 16px;
@@ -434,6 +537,7 @@ tr.final.low td { background: var(--low-soft); }
   #reserves { grid-area: reserves; }
   #timeline { grid-area: timeline; }
   .tips { grid-area: alerts; }
+  .hyp { grid-area: hyp; }
   .how { grid-area: how; }
   .credit { grid-area: credit; margin-top: 0; }
 }
@@ -441,4 +545,17 @@ tr.final.low td { background: var(--low-soft); }
 @media (max-width: 380px) {
   .big-num { font-size: 1.9rem; }
   .stats { font-size: 0.82rem; }
+}
+
+/* ---------- F16 – Print: the plan only ---------- */
+@media print {
+  @page { margin: 14mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; min-height: 0; }
+  .hero, #message, .welcome, #hyp, .how, .whatif, .print-btn, .credit,
+  .chart-tip, .chart .cross, .chart .cross-dot { display: none !important; }
+  .page, main.wrap, .results { display: block; max-width: none; padding: 0; margin: 0; }
+  .card { margin: 0 0 10px !important; break-inside: avoid; }
+  .print-only { display: block; }
+  .print-title { font-size: 1.3rem; font-weight: 800; font-style: italic; text-transform: uppercase; color: var(--green); margin-bottom: 8px; }
 }

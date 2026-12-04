@@ -23,7 +23,7 @@
         </div>
       </div>
 
-      <form id="form" novalidate>
+      <form id="form" novalidate autocomplete="off">
         <div class="field">
           <span class="label" id="sport-label" data-i18n="sport"></span>
           <div class="pill-toggle stacked" data-name="sport" role="group" aria-labelledby="sport-label">
@@ -70,6 +70,14 @@
           </div>
         </div>
 
+        <div class="row" id="power-row" hidden>
+          <div class="field">
+            <label class="label" for="power" data-i18n="power"></label>
+            <input id="power" type="number" inputmode="numeric" min="30" max="600" step="5" aria-describedby="power-hint">
+          </div>
+          <p class="hint span-2 side-hint" id="power-hint" data-i18n="power_hint"></p>
+        </div>
+
         <div class="row" id="distance-row">
           <div class="field">
             <label class="label" for="distance" data-i18n="distance"></label>
@@ -94,6 +102,15 @@
           <p class="hint span-3" id="vo2max-hint"></p>
         </div>
 
+        <div class="field">
+          <span class="label" id="sex-label" data-i18n="sex"></span>
+          <div class="pill-toggle" data-name="sex" role="group" aria-labelledby="sex-label">
+            <button type="button" data-value="none" aria-pressed="true" data-i18n="sex_none"></button>
+            <button type="button" data-value="male" aria-pressed="false" data-i18n="sex_male"></button>
+            <button type="button" data-value="female" aria-pressed="false" data-i18n="sex_female"></button>
+          </div>
+        </div>
+
         <div class="row">
           <div class="field">
             <span class="label" id="loading-label" data-i18n="loading"></span>
@@ -113,12 +130,14 @@
         </div>
 
         <button type="submit" class="big-button full"><span class="icon" data-icon="calc"></span><span data-i18n="calculate"></span></button>
+        <p class="reset-row"><button type="button" class="link" id="reset-all"><span class="icon" data-icon="reset"></span><span data-i18n="reset_all"></span></button></p>
       </form>
     </div>
   </header>
 
   <!-- ===== Results ===== -->
   <main class="wrap">
+    <p class="print-title print-only">Fuel2Run</p>
     <div id="message" class="message error" role="alert" hidden></div>
 
     <section class="card welcome" id="welcome">
@@ -130,9 +149,56 @@
     <div class="results" id="results" hidden>
       <section class="card summary" id="summary" aria-live="polite"></section>
       <section class="card plan" id="plan"></section>
-      <section class="card" id="reserves"></section>
-      <section class="card" id="timeline"></section>
+
+      <!-- F11 chart + F13 what-if + timeline table -->
+      <section class="card" id="timeline">
+        <div id="tl-head"></div>
+        <div class="chart" id="chart"></div>
+        <div class="chart-legend" id="chart-legend"></div>
+        <div class="whatif">
+          <div class="slider-head">
+            <label class="label" for="whatif" data-i18n="whatif_label"></label>
+            <output id="whatif-out" for="whatif"></output>
+          </div>
+          <input type="range" id="whatif" min="0" max="120" step="5" value="30" aria-describedby="whatif-hint">
+          <p class="hint" id="whatif-hint" data-i18n="whatif_hint"></p>
+        </div>
+        <div id="tl-table"></div>
+      </section>
+
       <section class="card tips" id="alerts"></section>
+
+      <!-- F18 adjustable hypotheses -->
+      <section class="card hyp" id="hyp">
+        <div class="card-head">
+          <h2><span class="icon" data-icon="sliders"></span><span data-i18n="hyp_title"></span></h2>
+          <button type="button" class="link" id="hyp-reset"><span class="icon" data-icon="reset"></span><span data-i18n="hyp_reset"></span></button>
+        </div>
+        <p class="sub" data-i18n="hyp_intro"></p>
+        <div class="slider" id="hyp-E-box">
+          <div class="slider-head"><label class="label" for="hyp-E" data-i18n="hyp_E"></label><output id="hyp-E-out" for="hyp-E"></output></div>
+          <input type="range" id="hyp-E" data-hyp="E" aria-describedby="hyp-E-hint">
+          <p class="hint" id="hyp-E-hint" data-i18n="hyp_E_hint"></p>
+        </div>
+        <div class="slider" id="hyp-runCost-box">
+          <div class="slider-head"><label class="label" for="hyp-runCost" data-i18n="hyp_run"></label><output id="hyp-runCost-out" for="hyp-runCost"></output></div>
+          <input type="range" id="hyp-runCost" data-hyp="runCost" aria-describedby="hyp-run-hint">
+          <p class="hint" id="hyp-run-hint" data-i18n="hyp_run_hint"></p>
+        </div>
+        <div class="slider" id="hyp-bikeCost-box">
+          <div class="slider-head"><label class="label" for="hyp-bikeCost" data-i18n="hyp_bike"></label><output id="hyp-bikeCost-out" for="hyp-bikeCost"></output></div>
+          <input type="range" id="hyp-bikeCost" data-hyp="bikeCost" aria-describedby="hyp-bike-hint">
+          <p class="hint" id="hyp-bike-hint" data-i18n="hyp_bike_hint"></p>
+        </div>
+        <div class="slider" id="hyp-carbOffset-box">
+          <div class="slider-head"><label class="label" for="hyp-carbOffset" data-i18n="hyp_carb"></label><output id="hyp-carbOffset-out" for="hyp-carbOffset"></output></div>
+          <input type="range" id="hyp-carbOffset" data-hyp="carbOffset" aria-describedby="hyp-carb-hint">
+          <p class="hint" id="hyp-carb-hint" data-i18n="hyp_carb_hint"></p>
+        </div>
+        <p class="hyp-result" id="hyp-result" aria-live="polite"></p>
+      </section>
+
+      <section class="card" id="reserves"></section>
       <section class="card how" id="how"></section>
     </div>
 
