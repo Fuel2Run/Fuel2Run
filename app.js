@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 /* =====================================================================
    FUEL2RUN — Version 3
@@ -23,12 +23,11 @@ const RULES = {
 
   // R2 – Share of VO2max held, from the effort metric chosen for the sport:
   //  pace (running, trail) · power (cycling) · swim (pace + CSS) · hr (heart rate, all sports)
-  //  · rpe (perceived effort, all sports: × race share from the endurance index E, Péronnet)
   methods: {
-    running: ['pace', 'hr', 'rpe'],
-    trail: ['pace', 'hr', 'rpe'],
-    cycling: ['power', 'hr', 'rpe'],
-    swimming: ['swim', 'hr', 'rpe'],
+    running: ['pace', 'hr'],
+    trail: ['pace', 'hr'],
+    cycling: ['power', 'hr'],
+    swimming: ['swim', 'hr'],
   },
 
   // F19 – Triathlon: swim → T1 → bike → T2 → run. Each segment has its own time and effort
@@ -53,17 +52,13 @@ const RULES = {
   savedPlansMax: 20,
 
   // R2e – Péronnet endurance index: race share = 1 − E × ln(minutes ÷ 7) ÷ 100.
-  //       Used for perceived effort, and for the "too ambitious" check (E = ceilingIndex).
+  //       Used for the "too ambitious" check (E = ceilingIndex) and the equivalent-E advice (up to maxAdviceE).
   pace: {
     defaultE: 8,
-    levels: { beginner: 10, intermediate: 8, experienced: 6, elite: 5 },
     ceilingIndex: 4,
+    maxAdviceE: 12,
     refMinutes: 7, min: 0.30, max: 0.95,
-    landmarksHours: [1, 3, 6, 12],
   },
-
-  // R2e – Perceived effort: share of the race pace for this duration
-  rpe: { rpe1: 0.55, rpe2: 0.70, rpe3: 0.80, rpe4: 0.90, rpe5: 1.00 },
 
   // R2a – O2 cost of running on flat ground (ACSM): ml/kg/min = cost × speed (m/min) + rest
   runningCost: { runMlPerKgPerMetre: 0.2, walkMlPerKgPerMetre: 0.1, restMl: 3.5, runFromMetresPerMin: 134, maxKmh: 25 },
@@ -94,11 +89,10 @@ const RULES = {
 
   // F17 / R12 – Uncertainty range around the central estimate
   //   ± points of VO2max depend on how reliable the effort metric is
-  range: { carbSharePts: 0.10, fractionPts: { pace: 0.03, power: 0.03, hr: 0.05, swim: 0.06, rpe: 0.08 } },
+  range: { carbSharePts: 0.10, fractionPts: { pace: 0.03, power: 0.03, hr: 0.05, swim: 0.06 } },
 
   // F18 – Adjustable hypotheses: [min, max, step]
   hypotheses: {
-    E: [3, 12, 0.5],
     runCost: [0.16, 0.24, 0.005],
     terrain: [1.00, 1.20, 0.01],
     bikeCost: [9.5, 12, 0.1],
@@ -187,30 +181,26 @@ const TEXT = {
     sport_running: 'Course', sport_trail: 'Trail', sport_cycling: 'Vélo',
     sport_swimming: 'Natation', sport_triathlon: 'Triathlon',
     int_easy: 'Facile', int_intense: 'Intense', int_racing: 'Compétition',
-    duration: 'Chrono visé', minutes_label: 'Minutes', seconds_label: 'Secondes',
+    duration: 'Chrono visé', duration_total: 'Chrono visé total', minutes_label: 'Minutes', seconds_label: 'Secondes',
     temp: 'Temp. (°C)', weight: 'Poids (kg)', age: 'Âge (ans)',
     loading: 'Recharge avant', no: 'Non', yes: 'Oui',
-    lvl_beginner: 'Débutant', lvl_intermediate: 'Intermédiaire', lvl_experienced: 'Confirmé', lvl_elite: 'Élite',
 
     // Effort metric (R2)
     method: 'Mesure de l’effort',
-    m_pace: 'Allure', m_power: 'Distance', m_swim: 'Allure + CSS', m_hr: 'Fréq. cardiaque', m_rpe: 'Ressenti',
+    m_pace: 'Allure', m_power: 'Distance', m_swim: 'Allure + CSS', m_hr: 'Fréq. cardiaque',
     distance: 'Distance (km)', dplus: 'D+ (m)',
-    pace_help: 'Avec ton chrono visé ci-dessus, la distance donne ton allure. D+ optionnel : 100 m de montée comptent comme 1 km de plus (km-effort).',
+    pace_help: 'Chrono + distance → ton allure. D+ optionnel : 100 m = +1 km-effort.',
     pace_live: (v) => `${v.pace}/km${v.extra}`,
     pace_live_effort: (v) => ` · ${v.kmE} km-effort`,
-    power_help: 'Avec ton chrono visé, la distance et le D+ (optionnel) donnent la puissance moyenne nécessaire (vélo de route, sans vent). Avec ton poids et ta VO2max, elle suffit à estimer ton effort.',
+    power_help: 'Chrono + distance + D+ (optionnel) → ta puissance moyenne (vélo de route, sans vent).',
     power_live: (v) => `${v.kmh} km/h → ≈ ${v.w} W moyens · ${v.wkg} W/kg`,
     err_bike_speed: (v) => `Vitesse impossible à vélo : ${v.kmh} km/h (max ${v.max} km/h). Vérifie la distance ou la durée.`,
     swim_dist: 'Distance (m)', css: 'Allure CSS (/100 m)',
-    css_help: 'CSS = vitesse critique : nage un 400 m et un 200 m à fond ; CSS (/100 m) = (temps du 400 − temps du 200) ÷ 2.',
+    css_help: 'Chrono + distance → ton allure. CSS = (temps 400 m − temps 200 m, à fond) ÷ 2.',
     swim_live: (v) => `Allure prévue : ${v.pace}/100 m, soit ${v.pct} de ta vitesse CSS.`,
     hr_avg: 'FC moyenne (bpm)', hr_max: 'FC max (option)', hr_rest: 'FC repos (option)',
     hr_live: (v) => `Vides = FC max estimée ${v.max} bpm${v.swim}, FC de repos ${v.rest} bpm. Ta FC prévue = ${v.pct} de ta réserve cardiaque.`,
     hr_swim: ' (−10 dans l’eau)',
-    rpe: 'Effort ressenti',
-    rpe1: 'Très facile', rpe2: 'Facile', rpe3: 'Modéré', rpe4: 'Soutenu', rpe5: 'Compétition', rpe5_short: 'Compét.',
-    rpe_hint: (v) => `Sans mesure : ${v.k} de ton allure de compétition sur cette durée (${v.race} de VO2max) = ${v.frac}. Ton niveau se règle avec l’indice E dans « Hypothèses du modèle ».`,
 
     err_speed: (v) => `Allure impossible : ${v.kmh} km/h (max ${v.max} km/h). Vérifie la distance ou la durée.`,
     err_hr: (v) => `Vérifie ta fréquence cardiaque : elle doit être au-dessus de ta FC de repos (${v.rest}) et au plus ta FC max (${v.max}).`,
@@ -218,7 +208,6 @@ const TEXT = {
     sum_dplus: (v) => ` · D+ ${v.m} m`,
     sum_swim: (v) => `${v.m} m (${v.pace}/100 m, CSS ${v.css})`,
     sum_hr: (v) => `FC ${v.hr} bpm (${v.pct} de réserve)`,
-    sum_rpe: (v) => `Ressenti : ${v.level}`,
     adv_too_fast: (v) => `Effort très ambitieux : il demande ${v.pct} de ta VO2max pendant ${v.dur}, au-delà du niveau élite (${v.ceiling} au maximum). Vérifie tes valeurs, ou ta VO2max est peut-être sous-estimée.`,
     adv_effort: (v) => `${v.what} représente ${v.pct} de ta VO2max, soit un indice d’endurance E ≈ ${v.E} (Débutant 10 · Intermédiaire 8 · Confirmé 6 · Élite 5).`,
     what_pace: (v) => `Ton allure de ${v.pace}/km`,
@@ -226,15 +215,15 @@ const TEXT = {
     what_power: (v) => `Tes ${v.km} km à ${v.kmh} km/h (≈ ${v.w} W, ${v.wkg} W/kg)`,
     what_swim: (v) => `Ton allure de ${v.pace}/100 m`,
     what_hr: (v) => `Ta FC de ${v.hr} bpm`,
-    vo2max: 'VO2max',
-    vo2_hint: (v) => `VO2max de course de ta montre, en ml/kg/min. Vide = estimée selon ${v.basis} : ${v.est}.`,
+    vo2max: 'VO2max (ml/kg/min)',
+    vo2_hint: (v) => `VO2max de ta montre. Vide = ${v.est} (selon âge et sexe).`,
     basis_age: 'ton âge', basis_age_sex: 'ton âge et ton sexe',
     planned: 'Glucides prévus pendant l’effort (g/h)',
     rec_hint: (v) => `Recommandé : ${v.rec} g/h`,
     use_rec: 'Utiliser',
     calculate: 'Calculer',
     welcome_title: 'Prêt à faire le plein ?',
-    welcome_text: 'Quelle stratégie d’alimentation et d’hydratation pour ta course ou ta séance ? Choisis ton sport, ta durée et une mesure de ton effort (allure, puissance, FC ou ressenti) : Fuel2Run estime ta dépense, tes réserves de glucides et ton plan de ravitaillement.',
+    welcome_text: 'Quelle stratégie d’alimentation et d’hydratation pour ta course ou ta séance ? Choisis ton sport, ta durée et une mesure de ton effort (allure, distance ou FC) : Fuel2Run estime ta dépense, tes réserves de glucides et ton plan de ravitaillement.',
     welcome_button: 'Calculer ma stratégie',
     footer: 'Estimations, pas un avis médical.',
 
@@ -305,8 +294,6 @@ const TEXT = {
     hr_max_swim: ' − 10 (dans l’eau)',
     hr_rest_def: (v) => `${v.rest} bpm par défaut`,
     hr_user: (v) => `${v.v} bpm (ta valeur)`,
-    r2_rpe_formula: (v) => `Compétition sur ${v.dur} : 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.level}) = <b>${v.frac} de VO2max</b>`,
-    r2_rpe_ref: (v) => `Ressenti : ${v.list} de l’allure de compétition. Indice d’endurance E = ${v.E}${v.adj} (${v.levels}). Repères en compétition avec cet E : ${v.marks}.`,
     r2_check: (v) => ` Ton indice d’endurance équivalent : E ≈ ${v.E}. Contrôle : au-delà de E = ${v.ceilingE} (${v.ceiling} sur cette durée), l’effort est jugé trop ambitieux.`,
     r10_ref: (v) => `Base selon l’effort : Facile (< ${v.i} de VO2max) ${v.easy} · Intense (${v.i}–${v.r}) ${v.intense} · Compétition (> ${v.r}) ${v.racing} ml/h pour ${v.ref} kg, +${v.deg} ml/h par °C au-dessus de ${v.above} °C, entre ${v.min} et ${v.max} ml/h.`,
     r12_ref: (v) => `± points de VO2max selon la fiabilité de la mesure : ${v.list} ; ± ${v.c} points de part des glucides (variabilité individuelle : entraînement, alimentation, sexe).`,
@@ -328,6 +315,9 @@ const TEXT = {
 
     // ---- V2 ----
     sex: 'Sexe', sex_male: 'Homme', sex_female: 'Femme',
+    step1: '1. Ta course : effort, chrono et distance',
+    step1_tri: '1. Ta course : chaque sport',
+    step2: '2. Ton profil',
     power: 'Puissance (W)',
     reset_all: 'Effacer mes valeurs',
     sum_power: (v) => `${v.km} km${v.dplus} (${v.kmh} km/h, ≈ ${v.w} W, ${v.wkg} W/kg)`,
@@ -355,15 +345,12 @@ const TEXT = {
     hyp_title: 'Hypothèses du modèle',
     hyp_intro: 'Tu connais mieux ton profil ? Ajuste les hypothèses : tout se recalcule en direct.',
     hyp_reset: 'Réinitialiser les hypothèses',
-    hyp_E: 'Indice d’endurance E',
-    hyp_E_hint: 'Sert à l’effort ressenti. Plus petit = plus endurant. Débutant 10 · Intermédiaire 8 (défaut) · Confirmé 6 · Élite 5.',
     hyp_terrain: 'Facteur de terrain (trail)',
     hyp_terrain_hint: '1,05 par défaut (sentiers). Monte vers 1,15–1,20 pour un terrain très technique (pierriers, boue, neige).',
     hyp_terrain_out: (v) => `× ${v.t} → ${v.pct} de VO2max`,
     hyp_css: 'Effort à la CSS (% de VO2max)',
     hyp_css_hint: '85 % par défaut. Plus bas si ta nage est très économique, plus haut si tu débutes.',
     hyp_css_out: (v) => `${v.c} → ${v.pct} de VO2max`,
-    hyp_E_out: (v) => `E = ${v.E} → ${v.pct} de VO2max`,
     hyp_run: 'Coût de la course (ml O₂/kg/m)',
     hyp_run_hint: 'Économie de course : 0,20 en moyenne. Plus bas = foulée plus économique.',
     hyp_bike: 'Coût du pédalage (ml O₂ par W/kg)',
@@ -382,13 +369,12 @@ const TEXT = {
     seg_swim: 'Natation', seg_bike: 'Vélo', seg_run: 'Course', seg_t1: 'T1', seg_t2: 'T2',
     seg_swim_short: 'Nat.', seg_bike_short: 'Vélo', seg_run_short: 'Cap',
     seg_time: 'Temps',
-    tri_help: 'Renseigne chaque sport (Natation, Vélo, Course) : son temps et sa mesure d’effort. Le chrono visé se calcule tout seul.',
+    tri_help: 'Pour chaque sport (Natation, Vélo, Course), renseigne ton temps et ta distance. Le chrono visé total se calcule tout seul.',
     tri_empty: (v) => `Rien n’est rempli pour : ${v.segs}. Renseigne au moins le temps et la mesure d’effort de chaque sport.`,
     tri_t1: 'T1 (min)', tri_t2: 'T2 (min)',
     tri_trans_help: 'Transitions : effort facile (50 % de VO2max), on ne mange pas.',
     tri_total: (v) => `Total : ${v.dur} = ${v.parts} + ${v.trans} min de transitions.`,
     tri_hr_live: (v) => `Soit ${v.pct} de ta réserve cardiaque (FC max ${v.max} bpm si vide).`,
-    tri_rpe_live: (v) => `${v.k} de ton allure de compétition sur la durée totale (${v.race} de VO2max) = ${v.frac}.`,
     tri_trans_effort: 'Transition, effort facile',
     err_seg_duration: (v) => `${v.seg} : au moins ${v.min} minutes.`,
     sum_fraction_avg: (v) => `${v.pct} de VO2max en moyenne`,
@@ -401,7 +387,7 @@ const TEXT = {
     adv_tri_eat: (v) => `Pas de ravitaillement en natation : commence à boire et manger 10–15 min après le début du vélo (${v.start}), puis régulièrement sur le vélo et la course (${v.eat}).`,
     r1_tri: (v) => ` → par segment : ${v.list} ml/kg/min`,
     r2_tri_trans: (v) => `<b>T1, T2</b> : effort facile, ${v.f} de VO2max.`,
-    r2_tri_ref: 'Triathlon : la durée de référence (indice E, effort ressenti, vérification) est le temps total de la course ; chaque segment utilise le facteur sport de son sport (R1).',
+    r2_tri_ref: 'Triathlon : la durée de référence (vérification de l’effort) est le temps total de la course ; chaque segment utilise le facteur sport de son sport (R1).',
     r4_tri: (v) => `Oxygène par phase (× ${v.kg} kg × 60 ÷ 1000) : ${v.list} → × (${v.fat} + ${v.diff} × part des glucides) kcal/L × ${v.weather} → moyenne <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r8_tri: 'Triathlon : l’apport ne compte que sur le vélo et la course.',
     r10_tri: 'vélo + course',
@@ -473,30 +459,26 @@ const TEXT = {
     sport_running: 'Running', sport_trail: 'Trail', sport_cycling: 'Cycling',
     sport_swimming: 'Swimming', sport_triathlon: 'Triathlon',
     int_easy: 'Easy', int_intense: 'Intense', int_racing: 'Racing',
-    duration: 'Target time', minutes_label: 'Minutes', seconds_label: 'Seconds',
+    duration: 'Target time', duration_total: 'Total target time', minutes_label: 'Minutes', seconds_label: 'Seconds',
     temp: 'Temp. (°C)', weight: 'Weight (kg)', age: 'Age (years)',
     loading: 'Carb loading', no: 'No', yes: 'Yes',
-    lvl_beginner: 'Beginner', lvl_intermediate: 'Intermediate', lvl_experienced: 'Experienced', lvl_elite: 'Elite',
 
     // Effort metric (R2)
     method: 'Effort measured by',
-    m_pace: 'Pace', m_power: 'Distance', m_swim: 'Pace + CSS', m_hr: 'Heart rate', m_rpe: 'Feel',
+    m_pace: 'Pace', m_power: 'Distance', m_swim: 'Pace + CSS', m_hr: 'Heart rate',
     distance: 'Distance (km)', dplus: 'Climb D+ (m)',
-    pace_help: 'With your target time above, the distance gives your pace. Climb optional: every 100 m of climbing counts as 1 extra km (effort-km).',
+    pace_help: 'Time + distance → your pace. D+ optional: 100 m = +1 effort-km.',
     pace_live: (v) => `${v.pace}/km${v.extra}`,
     pace_live_effort: (v) => ` · ${v.kmE} effort-km`,
-    power_help: 'With your target time, the distance and D+ (optional) give the average power needed (road bike, no wind). With your weight and VO2max, it is enough to estimate your effort.',
+    power_help: 'Time + distance + D+ (optional) → your average power (road bike, no wind).',
     power_live: (v) => `${v.kmh} km/h → ≈ ${v.w} W average · ${v.wkg} W/kg`,
     err_bike_speed: (v) => `Impossible cycling speed: ${v.kmh} km/h (max ${v.max} km/h). Check the distance or the duration.`,
     swim_dist: 'Distance (m)', css: 'CSS pace (/100 m)',
-    css_help: 'CSS = critical swim speed: swim a 400 m and a 200 m all out; CSS (/100 m) = (400 time − 200 time) ÷ 2.',
+    css_help: 'Time + distance → your pace. CSS = (400 m time − 200 m time, all out) ÷ 2.',
     swim_live: (v) => `Planned pace: ${v.pace}/100 m, i.e. ${v.pct} of your CSS speed.`,
     hr_avg: 'Average HR (bpm)', hr_max: 'Max HR (optional)', hr_rest: 'Resting HR (optional)',
     hr_live: (v) => `Empty = estimated max HR ${v.max} bpm${v.swim}, resting HR ${v.rest} bpm. Your planned HR = ${v.pct} of your heart-rate reserve.`,
     hr_swim: ' (−10 in the water)',
-    rpe: 'Perceived effort',
-    rpe1: 'Very easy', rpe2: 'Easy', rpe3: 'Moderate', rpe4: 'Hard', rpe5: 'Racing', rpe5_short: 'Racing',
-    rpe_hint: (v) => `No measurement: ${v.k} of your race pace over this duration (${v.race} of VO2max) = ${v.frac}. Set your level with the endurance index E in "Model hypotheses".`,
 
     err_speed: (v) => `Impossible pace: ${v.kmh} km/h (max ${v.max} km/h). Check the distance or the duration.`,
     err_hr: (v) => `Check your heart rate: it must be above your resting HR (${v.rest}) and at most your max HR (${v.max}).`,
@@ -504,7 +486,6 @@ const TEXT = {
     sum_dplus: (v) => ` · D+ ${v.m} m`,
     sum_swim: (v) => `${v.m} m (${v.pace}/100 m, CSS ${v.css})`,
     sum_hr: (v) => `HR ${v.hr} bpm (${v.pct} of reserve)`,
-    sum_rpe: (v) => `Feel: ${v.level}`,
     adv_too_fast: (v) => `Very ambitious effort: it needs ${v.pct} of your VO2max for ${v.dur}, beyond elite level (${v.ceiling} at most). Check your values, or your VO2max may be underestimated.`,
     adv_effort: (v) => `${v.what} means ${v.pct} of your VO2max, an endurance index E ≈ ${v.E} (Beginner 10 · Intermediate 8 · Experienced 6 · Elite 5).`,
     what_pace: (v) => `Your pace of ${v.pace}/km`,
@@ -512,15 +493,15 @@ const TEXT = {
     what_power: (v) => `Your ${v.km} km at ${v.kmh} km/h (≈ ${v.w} W, ${v.wkg} W/kg)`,
     what_swim: (v) => `Your pace of ${v.pace}/100 m`,
     what_hr: (v) => `Your HR of ${v.hr} bpm`,
-    vo2max: 'VO2max',
-    vo2_hint: (v) => `Your running VO2max from your watch, in ml/kg/min. Empty = estimated from ${v.basis}: ${v.est}.`,
+    vo2max: 'VO2max (ml/kg/min)',
+    vo2_hint: (v) => `Your watch VO2max. Empty = ${v.est} (from age and sex).`,
     basis_age: 'your age', basis_age_sex: 'your age and sex',
     planned: 'Planned carbs during the effort (g/h)',
     rec_hint: (v) => `Recommended: ${v.rec} g/h`,
     use_rec: 'Use',
     calculate: 'Calculate',
     welcome_title: 'Ready to fuel up?',
-    welcome_text: 'What fueling and hydration strategy for your race or session? Pick your sport, duration and a measure of your effort (pace, power, heart rate or feel): Fuel2Run estimates your energy spending, your carb reserves and your fueling plan.',
+    welcome_text: 'What fueling and hydration strategy for your race or session? Pick your sport, duration and a measure of your effort (pace, distance or heart rate): Fuel2Run estimates your energy spending, your carb reserves and your fueling plan.',
     welcome_button: 'Calculate my strategy',
     footer: 'Estimates, not medical advice.',
 
@@ -591,8 +572,6 @@ const TEXT = {
     hr_max_swim: ' − 10 (in the water)',
     hr_rest_def: (v) => `${v.rest} bpm by default`,
     hr_user: (v) => `${v.v} bpm (your value)`,
-    r2_rpe_formula: (v) => `Race over ${v.dur}: 100 − ${v.E} × ln(${v.min} min ÷ ${v.ref}) = ${v.race} → × ${v.k} (${v.level}) = <b>${v.frac} of VO2max</b>`,
-    r2_rpe_ref: (v) => `Feel: ${v.list} of race pace. Endurance index E = ${v.E}${v.adj} (${v.levels}). Race landmarks with this E: ${v.marks}.`,
     r2_check: (v) => ` Your equivalent endurance index: E ≈ ${v.E}. Check: beyond E = ${v.ceilingE} (${v.ceiling} over this duration), the effort is flagged as too ambitious.`,
     r10_ref: (v) => `Base by effort: Easy (< ${v.i} of VO2max) ${v.easy} · Intense (${v.i}–${v.r}) ${v.intense} · Racing (> ${v.r}) ${v.racing} ml/h for ${v.ref} kg, +${v.deg} ml/h per °C above ${v.above} °C, between ${v.min} and ${v.max} ml/h.`,
     r12_ref: (v) => `± points of VO2max depending on how reliable the measurement is: ${v.list}; ± ${v.c} points of carb share (individual variation: training, diet, sex).`,
@@ -614,6 +593,9 @@ const TEXT = {
 
     // ---- V2 ----
     sex: 'Sex', sex_male: 'Male', sex_female: 'Female',
+    step1: '1. Your race: effort, time and distance',
+    step1_tri: '1. Your race: each sport',
+    step2: '2. Your profile',
     power: 'Power (W)',
     reset_all: 'Clear my values',
     sum_power: (v) => `${v.km} km${v.dplus} (${v.kmh} km/h, ≈ ${v.w} W, ${v.wkg} W/kg)`,
@@ -641,15 +623,12 @@ const TEXT = {
     hyp_title: 'Model hypotheses',
     hyp_intro: 'Know your profile better? Adjust the hypotheses: everything updates live.',
     hyp_reset: 'Reset hypotheses',
-    hyp_E: 'Endurance index E',
-    hyp_E_hint: 'Used for perceived effort. Lower = more enduring. Beginner 10 · Intermediate 8 (default) · Experienced 6 · Elite 5.',
     hyp_terrain: 'Terrain factor (trail)',
     hyp_terrain_hint: '1.05 by default (trails). Raise towards 1.15–1.20 for very technical ground (scree, mud, snow).',
     hyp_terrain_out: (v) => `× ${v.t} → ${v.pct} of VO2max`,
     hyp_css: 'Effort at CSS (% of VO2max)',
     hyp_css_hint: '85 % by default. Lower if your stroke is very economical, higher if you are a beginner.',
     hyp_css_out: (v) => `${v.c} → ${v.pct} of VO2max`,
-    hyp_E_out: (v) => `E = ${v.E} → ${v.pct} of VO2max`,
     hyp_run: 'Running cost (ml O₂/kg/m)',
     hyp_run_hint: 'Running economy: 0.20 on average. Lower = more economical stride.',
     hyp_bike: 'Cycling cost (ml O₂ per W/kg)',
@@ -668,13 +647,12 @@ const TEXT = {
     seg_swim: 'Swim', seg_bike: 'Bike', seg_run: 'Run', seg_t1: 'T1', seg_t2: 'T2',
     seg_swim_short: 'Swim', seg_bike_short: 'Bike', seg_run_short: 'Run',
     seg_time: 'Time',
-    tri_help: 'Fill in each sport (Swim, Bike, Run): its time and effort measure. The target time is worked out for you.',
+    tri_help: 'For each sport (Swim, Bike, Run), enter your time and distance. The total target time is worked out for you.',
     tri_empty: (v) => `Nothing filled in for: ${v.segs}. Enter at least the time and the effort measure of each sport.`,
     tri_t1: 'T1 (min)', tri_t2: 'T2 (min)',
     tri_trans_help: 'Transitions: easy effort (50 % of VO2max), no eating.',
     tri_total: (v) => `Total: ${v.dur} = ${v.parts} + ${v.trans} min of transitions.`,
     tri_hr_live: (v) => `That is ${v.pct} of your heart-rate reserve (max HR ${v.max} bpm if empty).`,
-    tri_rpe_live: (v) => `${v.k} of your race pace over the whole race (${v.race} of VO2max) = ${v.frac}.`,
     tri_trans_effort: 'Transition, easy effort',
     err_seg_duration: (v) => `${v.seg}: at least ${v.min} minutes.`,
     sum_fraction_avg: (v) => `${v.pct} of VO2max on average`,
@@ -687,7 +665,7 @@ const TEXT = {
     adv_tri_eat: (v) => `No fueling while swimming: start drinking and eating 10–15 min into the bike (${v.start}), then regularly on the bike and the run (${v.eat}).`,
     r1_tri: (v) => ` → by segment: ${v.list} ml/kg/min`,
     r2_tri_trans: (v) => `<b>T1, T2</b>: easy effort, ${v.f} of VO2max.`,
-    r2_tri_ref: 'Triathlon: the reference duration (index E, perceived effort, check) is the whole race time; each segment uses the sport factor of its sport (R1).',
+    r2_tri_ref: 'Triathlon: the reference duration (effort check) is the whole race time; each segment uses the sport factor of its sport (R1).',
     r4_tri: (v) => `Oxygen by phase (× ${v.kg} kg × 60 ÷ 1000): ${v.list} → × (${v.fat} + ${v.diff} × carb share) kcal/L × ${v.weather} → average <b>${v.avg} kcal/h</b> → <b>${v.total} kcal</b>`,
     r8_tri: 'Triathlon: food only counts on the bike and the run.',
     r10_tri: 'bike + run',
@@ -1054,10 +1032,10 @@ function hrMaxEstimate(age, sport) {
 // hours = time of this effort; raceHours = whole race (differs for a triathlon segment, F19).
 function effortFor(inp, hours, vo2, hyp, raceHours = hours) {
   const p = RULES.pace;
-  const E = hypValue(hyp, 'E', p.defaultE);
+  const E = p.defaultE;
   const raceF = raceFraction(raceHours, E);
   const ceilingF = raceFraction(raceHours, p.ceilingIndex);
-  const d = { mode: inp.method, E, eAdjusted: hyp.E !== null, raceF, ceilingF };
+  const d = { mode: inp.method, E, raceF, ceilingF };
 
   if (inp.method === 'pace') {
     // (a) running / trail: effort-km → flat-equivalent speed → O2 cost (ACSM) × terrain
@@ -1106,18 +1084,11 @@ function effortFor(inp, hours, vo2, hyp, raceHours = hours) {
     d.reserve = (d.hr - d.hrRest) / (d.hrMax - d.hrRest);
     d.restShare = RULES.hr.restMl / vo2.value;
     d.fraction = d.restShare + d.reserve * (1 - d.restShare);
-  } else {
-    // (e) perceived effort × race share for this duration
-    d.rpe = inp.rpe;
-    d.rpeFactor = RULES.rpe[inp.rpe];
-    d.fraction = raceF * d.rpeFactor;
   }
 
-  d.measured = inp.method !== 'rpe';
-  if (d.measured) {
-    d.impliedE = impliedIndex(d.fraction, raceHours);
-    d.tooFast = d.fraction > ceilingF;
-  }
+  d.measured = true;
+  d.impliedE = impliedIndex(d.fraction, raceHours);
+  d.tooFast = d.fraction > ceilingF;
   const h = RULES.hydration;
   d.effortIntensity = d.fraction >= h.racingFrom ? 'racing' : d.fraction >= h.intenseFrom ? 'intense' : 'easy';
   return d;
@@ -1196,8 +1167,8 @@ function calculate(inp) {
   // Effort summary: the single sport's effort, or a triathlon wrapper
   let effort = phases[0].effort;
   if (tri) {
-    const E = hypValue(hyp, 'E', p.defaultE);
-    effort = { mode: 'tri', measured: false, E, eAdjusted: hyp.E !== null, raceF: raceFraction(hours, E), ceilingF: raceFraction(hours, p.ceilingIndex) };
+    const E = p.defaultE;
+    effort = { mode: 'tri', measured: false, E, raceF: raceFraction(hours, E), ceilingF: raceFraction(hours, p.ceilingIndex) };
   }
   const eatHours = phases.reduce((sum, ph) => sum + (ph.canEat ? ph.to - ph.from : 0), 0);
   const hydFraction = phaseAverage(phases, 'fraction', (ph) => ph.canEat);
@@ -1256,13 +1227,12 @@ function calculate(inp) {
 /* =====================================================================
    5. PAGE
    ===================================================================== */
-const HYP_DEFAULT = { E: null, runCost: null, terrain: null, bikeCost: null, cssFraction: null, carbOffset: null };
+const HYP_DEFAULT = { runCost: null, terrain: null, bikeCost: null, cssFraction: null, carbOffset: null };
 
 const state = {
   lang: 'fr',
   sport: 'running',
   method: 'pace',            // R2 – how the effort is measured
-  rpe: 'rpe2',
   loading: 'no',
   sex: 'male',
   calculated: false,
@@ -1275,7 +1245,7 @@ let lastResult = null;       // kept to redraw the chart when the window is resi
 let lastInputs = null;
 
 function triDefaults() {
-  return { swim: { method: 'swim', rpe: 'rpe3' }, bike: { method: 'power', rpe: 'rpe3' }, run: { method: 'pace', rpe: 'rpe3' } };
+  return { swim: { method: 'swim' }, bike: { method: 'power' }, run: { method: 'pace' } };
 }
 
 // F19 – triathlon fields: segment, effort method (if specific), inp key, limit, label, default
@@ -1315,7 +1285,7 @@ const OPTIONAL = ['vo2max', 'dplus', 'bikeDplus', 'hrMax', 'hrRest'];
 const ZERO_IF_EMPTY = ['hours', 'minutes', 'cssSec'];
 // Fields that belong to one effort method (ignored with the others)
 const FIELD_METHOD = { distance: 'pace', dplus: 'pace', bikeDist: 'power', bikeDplus: 'power', swimDist: 'swim', cssMin: 'swim', cssSec: 'swim', hr: 'hr', hrMax: 'hr', hrRest: 'hr' };
-const TOGGLES = ['sport', 'method', 'rpe', 'loading', 'sex'];
+const TOGGLES = ['sport', 'method', 'loading', 'sex'];
 const STORAGE_KEY = 'fuel2run.v2';
 const SAVED_FIELDS = [...FIELDS, ...Object.keys(TRI_FIELDS), ...Object.keys(SWEAT_FIELDS), ...PRODUCTS.map((k) => 'p-' + k)];
 const RANK = { ok: 0, tight: 1, low: 2 };
@@ -1422,7 +1392,7 @@ function checkField(id, limitKey, opts, label, errors) {
 function readTri(errors) {
   const T = RULES.triathlon;
   const tri = { t1: 0, t2: 0, hrMax: null, hrRest: null, errSeg: null };
-  TRI_SEGMENTS.forEach((seg) => { tri[seg] = { method: state.tri[seg].method, rpe: state.tri[seg].rpe }; });
+  TRI_SEGMENTS.forEach((seg) => { tri[seg] = { method: state.tri[seg].method }; });
 
   // Alert: a sport with nothing filled in
   const empty = TRI_SEGMENTS.filter(triSegmentEmpty);
@@ -1571,7 +1541,6 @@ function readInputs() {
     inp: {
       sport: state.sport,
       method: state.method,
-      rpe: state.rpe,
       sex: state.sex,
       distance: values.distance,
       dplus: values.dplus,
@@ -1641,15 +1610,23 @@ function syncPlanned() {
 
 // R2 – effort methods offered for the sport, the matching panel, and live hints
 let soloTime = null;
+let pendingSoloTime = null;  // single-sport chrono from a saved triathlon snapshot
 function syncMethod() {
   const tri = state.sport === 'triathlon';
   $('effort-box').hidden = tri;
   $('tri-panel').hidden = !tri;
-  // Target-time row: inside the white box for a single sport, under the triathlon block otherwise
+  $('step1-title').dataset.i18n = tri ? 'step1_tri' : 'step1';
+  $('step1-title').textContent = t($('step1-title').dataset.i18n);
+  const timeLabel = document.querySelector('label[for="hours"]');
+  timeLabel.dataset.i18n = tri ? 'duration_total' : 'duration';
+  timeLabel.textContent = t(timeLabel.dataset.i18n);
+  // Target-time row: inside the white box for a single sport; for a triathlon, in the
+  // transitions box, just above the green "Total" line.
   // The triathlon total overwrites the chrono: keep the single-sport one and give it back on return
   if (tri && $('time-row').parentElement === $('effort-box')) {
-    soloTime = { h: $('hours').value, m: $('minutes').value };
-    $('effort-box').before($('time-row'));
+    soloTime = pendingSoloTime || { h: $('hours').value, m: $('minutes').value };
+    pendingSoloTime = null;
+    $('tri-total').before($('time-row'));
   }
   if (!tri && $('time-row').parentElement !== $('effort-box')) {
     $('method-field').after($('time-row'));
@@ -1712,12 +1689,6 @@ function syncMethod() {
     max: num(hrMax), rest: num(hrRest), swim: state.sport === 'swimming' ? t('hr_swim') : '',
     pct: ok(hr) && hrMax > hrRest ? pct((hr - hrRest) / (hrMax - hrRest)) : '–',
   });
-
-  // Perceived effort: share of race pace for this duration
-  const E = state.hyp.E === null ? RULES.pace.defaultE : state.hyp.E;
-  const race = raceFraction(Math.max(hours, 1 / 6), E);
-  const k = RULES.rpe[state.rpe];
-  $('rpe-hint').textContent = t('rpe_hint', { k: pct(k), race: pct(race), frac: pct(race * k) });
 }
 
 // R2b – live hint: speed, estimated average power and W/kg
@@ -1745,16 +1716,12 @@ function buildTriPanel() {
       </div></div>`;
   const panel = (seg, method, inner) => `<div class="row seg-metric" data-seg="${seg}" data-method="${method}" hidden>${inner}</div>`;
   const hr = (seg) => panel(seg, 'hr', field(`t-${seg}-hr`));
-  const rpe = (seg) => `<div class="field seg-metric" data-seg="${seg}" data-method="rpe" hidden>
-      <div class="pill-toggle rpe" data-tri-rpe="${seg}" role="group" data-i18n-label="rpe">
-      ${Object.keys(RULES.rpe).map((k) => `<button type="button" data-value="${k}" aria-pressed="false" data-i18n="${k === 'rpe5' ? 'rpe5_short' : k}"></button>`).join('')}
-      </div></div>`;
   const css = `<div class="field span-2"><label class="label" for="t-swim-cssMin" data-i18n="css"></label>
       <div class="duo">${input('t-swim-cssMin')}<span class="unit">min</span>${input('t-swim-cssSec', 'data-i18n-label="seconds_label"')}<span class="unit">s</span></div></div>`;
   const seg = (key, metrics) => `
     <div class="seg-pane" data-seg="${key}" role="tabpanel" hidden>
       <div class="seg-top">${time(key)}${methods(key)}</div>
-      ${metrics}${hr(key)}${rpe(key)}
+      ${metrics}${hr(key)}
       <p class="hint seg-hint" id="t-${key}-hint"></p>
     </div>`;
   const tab = (key, iconName) => `<button type="button" role="tab" data-value="${key}" aria-pressed="false">
@@ -1767,12 +1734,15 @@ function buildTriPanel() {
       ${seg('swim', panel('swim', 'swim', field('t-swim-dist') + css))}
       ${seg('bike', panel('bike', 'power', field('t-bike-dist') + field('t-bike-dplus')))}
       ${seg('run', panel('run', 'pace', field('t-run-dist') + field('t-run-dplus')))}
+      <div class="tri-trans" id="t-hr-opts" hidden>${field('t-hrMax')}${field('t-hrRest')}</div>
       <p class="seg-alert" id="tri-alert" role="alert" hidden></p>
     </div>
-    <div class="tri-trans">${field('t-t1')}${field('t-t2')}</div>
-    <div class="tri-trans" id="t-hr-opts" hidden>${field('t-hrMax')}${field('t-hrRest')}</div>
-    <p class="hint" data-i18n="tri_trans_help"></p>
-    <p class="hint tri-total" id="tri-total"></p>`;
+    <div class="seg tri-time-box" id="tri-time-box">
+      <div class="tri-trans">${field('t-t1')}${field('t-t2')}</div>
+      <p class="hint" data-i18n="tri_trans_help"></p>
+      <!-- syncMethod() puts the target-time row here, between the transitions and the total -->
+      <p class="hint tri-total" id="tri-total"></p>
+    </div>`;
 }
 
 // Segment hours read live from the fields (for hints and the total)
@@ -1808,9 +1778,6 @@ function syncTri() {
   document.querySelectorAll('#tri-panel [data-tri]').forEach((g) => {
     g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === state.tri[g.dataset.tri].method)));
   });
-  document.querySelectorAll('#tri-panel [data-tri-rpe]').forEach((g) => {
-    g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === state.tri[g.dataset.triRpe].rpe)));
-  });
   document.querySelectorAll('#tri-panel .seg-metric').forEach((el) => {
     el.hidden = el.dataset.method !== state.tri[el.dataset.seg].method;
   });
@@ -1830,8 +1797,6 @@ function syncTri() {
   // Live hints per segment
   const age = ok(fieldNumber('age')) ? fieldNumber('age') : 35;
   const kg = fieldNumber('weight');
-  const E = state.hyp.E === null ? RULES.pace.defaultE : state.hyp.E;
-  const race = raceFraction(Math.max(total, 1 / 6), E);
   TRI_SEGMENTS.forEach((seg) => {
     const s = state.tri[seg];
     const h = triSegHours(seg);
@@ -1859,9 +1824,6 @@ function syncTri() {
       const rest = ok(fieldNumber('t-hrRest')) ? fieldNumber('t-hrRest') : RULES.hr.restDefault;
       const hr = fieldNumber(`t-${seg}-hr`);
       text = t('tri_hr_live', { max: num(max), pct: ok(hr) && max > rest ? pct((hr - rest) / (max - rest)) : '–' });
-    } else {
-      const k = RULES.rpe[s.rpe];
-      text = t('tri_rpe_live', { k: pct(k), race: pct(race), frac: pct(race * k) });
     }
     $(`t-${seg}-hint`).textContent = text;
   });
@@ -1930,8 +1892,7 @@ function effortText(e) {
     });
   }
   if (e.mode === 'swim') return t('sum_swim', { m: num(e.swimDist), pace: paceText(e.paceSec), css: paceText(e.cssSec) });
-  if (e.mode === 'hr') return t('sum_hr', { hr: num(e.hr), pct: pct(e.reserve) });
-  return t('sum_rpe', { level: t(e.rpe) });
+  return t('sum_hr', { hr: num(e.hr), pct: pct(e.reserve) });
 }
 
 function phaseName(key) {
@@ -2324,7 +2285,7 @@ function buildAdvice(r, inp) {
   }) });
 
   // What the effort means, as an equivalent endurance index (only near race intensity: E up to 12)
-  if (e.measured && !e.tooFast && e.impliedE > 0 && e.impliedE <= RULES.hypotheses.E[1]) {
+  if (e.measured && !e.tooFast && e.impliedE > 0 && e.impliedE <= RULES.pace.maxAdviceE) {
     let what;
     let ic;
     if (e.mode === 'pace') {
@@ -2402,12 +2363,10 @@ function renderHyp(r) {
   // The effort(s) each hypothesis acts on (several segments for a triathlon)
   const efforts = r.phases.filter((ph) => ph.effort).map((ph) => ({ ...ph.effort, phFraction: ph.fraction, seg: phaseName(ph.key) }));
   const find = (mode) => efforts.find((e) => e.mode === mode);
-  const eRpe = find('rpe');
   const ePace = find('pace');
   const ePower = find('power');
   const eSwim = find('swim');
   const show = {
-    E: Boolean(eRpe),
     runCost: Boolean(ePace),
     terrain: Boolean(ePace) && r.sport === 'trail',
     bikeCost: Boolean(ePower),
@@ -2416,8 +2375,6 @@ function renderHyp(r) {
   Object.keys(show).forEach((k) => { $(`hyp-${k}-box`).hidden = !show[k]; });
   const f = (e) => (r.tri ? `${pct(e.phFraction)} (${e.seg})` : pct(r.fraction));
 
-  setSlider('hyp-E', r.E);
-  $('hyp-E-out').textContent = t('hyp_E_out', { E: numUpTo(r.E, 1), pct: eRpe ? f(eRpe) : pct(r.fraction) }) + adj('E');
   if (show.runCost) {
     setSlider('hyp-runCost', ePace.runCost);
     $('hyp-runCost-out').textContent = t('hyp_cost_out', { cost: num(ePace.runCost, 3), pct: f(ePace) }) + adj('runCost');
@@ -2476,7 +2433,6 @@ function renderHow(r, inp) {
 
   // R2 – sustainable effort (one formula per triathlon segment)
   const p = R.pace;
-  const levelsList = Object.keys(p.levels).map((l) => `${t('lvl_' + l)} E = ${p.levels[l]}`).join(' · ');
   // e = effort; segHours = time of this effort; sport; vo2Value = VO2max for this sport
   const r2For = (ef, segHours, sport, vo2Value) => {
     const vo2max = numUpTo(vo2Value, 1);
@@ -2527,20 +2483,8 @@ function renderHow(r, inp) {
         restSrc: ef.hrRestDefault ? t('hr_rest_def', { rest: hr.restDefault }) : t('hr_user', { v: num(ef.hrRest) }),
         restMl: numUpTo(hr.restMl, 1), restShare: num(ef.restShare, 3),
       });
-    } else {
-      formula = t('r2_rpe_formula', {
-        dur: duration(r.hours), E: numUpTo(r.E, 1), min: numUpTo(r.hours * 60, 0), ref: p.refMinutes,
-        race: pct1(r.raceF), k: num(ef.rpeFactor, 2), level: t(ef.rpe), frac,
-      });
-      ref = t('r2_rpe_ref', {
-        list: Object.keys(R.rpe).map((k) => `${t(k)} ${pct(R.rpe[k])}`).join(' · '),
-        E: numUpTo(r.E, 1), adj: ef.eAdjusted ? ` (${t('hyp_adjusted')})` : '', levels: levelsList,
-        marks: p.landmarksHours.map((h) => `${h} h → ${pct(raceFraction(h, r.E))}`).join(' · '),
-      });
     }
-    if (ef.measured) {
-      ref += t('r2_check', { E: num(ef.impliedE, 1), ceilingE: p.ceilingIndex, ceiling: pct(r.ceilingF) });
-    }
+    ref += t('r2_check', { E: num(ef.impliedE, 1), ceilingE: p.ceilingIndex, ceiling: pct(r.ceilingF) });
     return { formula, ref };
   };
   let r2;
@@ -2884,6 +2828,8 @@ function snapshot() {
     lang: state.lang, toggles, fields, products,
     plannedTouched: state.plannedTouched, calculated: state.calculated, hyp: { ...state.hyp },
     tri: JSON.parse(JSON.stringify(state.tri)),
+    // In a triathlon the chrono fields hold the total: keep the single-sport chrono aside
+    soloTime: state.sport === 'triathlon' ? soloTime : null,
   };
 }
 
@@ -2920,12 +2866,17 @@ function applySnapshot(saved, keepLang) {
       state.hyp[k] = typeof value === 'number' && Number.isFinite(value) ? value : null;
     });
   }
+  const st = saved.soloTime;
+  if (st && typeof st.h === 'string' && typeof st.m === 'string') {
+    // Not yet in triathlon on screen: syncMethod() takes it when it moves the chrono row
+    if ($('time-row').parentElement === $('effort-box')) pendingSoloTime = st;
+    else soloTime = st;
+  }
   state.tri = triDefaults();
   if (saved.tri) {
     TRI_SEGMENTS.forEach((seg) => {
       const s = saved.tri[seg] || {};
       if (RULES.methods[RULES.triathlon.sport[seg]].includes(s.method)) state.tri[seg].method = s.method;
-      if (RULES.rpe[s.rpe] !== undefined) state.tri[seg].rpe = s.rpe;
     });
   }
 }
@@ -2969,7 +2920,7 @@ function setupToggles() {
     refresh();
   });
 
-  // F19 – triathlon: method and perceived effort per segment
+  // F19 – triathlon: effort measure per segment
   $('tri-panel').addEventListener('click', (e) => {
     const tabBtn = e.target.closest('[data-tri-tab] button');
     if (tabBtn) {
@@ -2979,10 +2930,9 @@ function setupToggles() {
       return;
     }
     const btn = e.target.closest('button[data-value]');
-    const group = btn && btn.closest('[data-tri], [data-tri-rpe]');
+    const group = btn && btn.closest('[data-tri]');
     if (!group) return;
-    if (group.dataset.tri) state.tri[group.dataset.tri].method = btn.dataset.value;
-    else state.tri[group.dataset.triRpe].rpe = btn.dataset.value;
+    state.tri[group.dataset.tri].method = btn.dataset.value;
     refresh();
   });
 }

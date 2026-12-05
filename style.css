@@ -395,14 +395,11 @@ tr.final.low td { background: var(--low-soft); }
 .link { display: inline-flex; align-items: center; gap: 0.3em; }
 .link:disabled { opacity: 0.4; cursor: default; text-decoration: none; }
 .reset-row { margin-top: 10px; text-align: center; }
-.pill-toggle.rpe button,
 .pill-toggle[data-name="method"] button { white-space: normal; line-height: 1.15; }
-.pill-toggle.rpe button { font-size: 0.78rem; padding: 7px 3px; }
 @media (max-width: 420px) {
-  .pill-toggle.rpe button { font-size: 0.7rem; padding: 6px 2px; }
   .pill-toggle[data-name="method"] button { font-size: 0.78rem; padding: 6px 4px; }
 }
-#pace-hint, #power-hint { font-weight: 700; color: var(--green-dark); }
+#pace-hint, #power-hint, #swim-hint { font-weight: 700; color: var(--green-dark); }
 .reset-row .link { color: var(--muted); font-weight: 600; }
 .head-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .print-only { display: none; }
@@ -505,8 +502,18 @@ input[type="range"] { width: 100%; margin: 6px 0 2px; accent-color: var(--green)
    ========================================================= */
 /* F19 – triathlon segments */
 .tri { margin-top: 8px; display: grid; gap: 8px; }
-.effort-box { margin-top: 10px; }
-.effort-box > .field:first-child { margin-top: 0; }
+/* Single-sport white boxes: a band of green around each one so they stand out */
+.step-title {
+  margin: 14px 0 0;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--green-dark, #1f6640);
+}
+.seg.effort-box, .seg.profile-box { margin-top: 6px; }
+/* On a narrow phone "VO2max (ml/kg/min)" wraps: keep the three inputs on one line anyway */
+.profile-box .row > .field { justify-content: flex-end; }
+.step-title + .tri { margin-top: 6px; }
+.effort-box > .field:first-child, .profile-box > .row:first-child > .field { margin-top: 0; }
 .seg-tabs { margin-top: 2px; }
 .seg-tabs button { gap: 0.4em; font-weight: 700; padding: 8px 4px; position: relative; }
 .seg-tabs .icon { width: 1.2em; height: 1.2em; }
@@ -561,6 +568,7 @@ input[type="range"] { width: 100%; margin: 6px 0 2px; accent-color: var(--green)
 .tri-trans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .tri-trans .field { margin-top: 0; }
 .tri-total { font-weight: 700; color: var(--green-dark); }
+.tri-time-box { margin-top: 6px; }   /* + the 8px gap of .tri = the same 14px green band as elsewhere */
 input[readonly] { background: var(--page); color: var(--muted); }
 
 /* Segment tags (timeline table, schedule) */

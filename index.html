@@ -35,6 +35,9 @@
           </div>
         </div>
 
+        <!-- Step titles in the green band (step 1 text depends on the sport, set by app.js) -->
+        <p class="step-title" id="step1-title" role="heading" aria-level="2" data-i18n="step1"></p>
+
         <!-- F19 – triathlon segments (built by app.js) -->
         <div class="tri" id="tri-panel" hidden></div>
 
@@ -49,7 +52,6 @@
             <button type="button" data-value="power" aria-pressed="false"><span class="icon" data-icon="bolt"></span><span data-i18n="m_power"></span></button>
             <button type="button" data-value="swim" aria-pressed="false"><span class="icon" data-icon="clock"></span><span data-i18n="m_swim"></span></button>
             <button type="button" data-value="hr" aria-pressed="false"><span class="icon" data-icon="heart"></span><span data-i18n="m_hr"></span></button>
-            <button type="button" data-value="rpe" aria-pressed="false"><span class="icon" data-icon="intense"></span><span data-i18n="m_rpe"></span></button>
           </div>
         </div>
 
@@ -129,20 +131,11 @@
           </div>
           <p class="hint span-3" id="hr-hint"></p>
         </div>
-
-        <div class="field metric" data-method="rpe" hidden>
-          <span class="label" id="rpe-label" data-i18n="rpe"></span>
-          <div class="pill-toggle rpe" data-name="rpe" role="group" aria-labelledby="rpe-label">
-            <button type="button" data-value="rpe1" aria-pressed="false" data-i18n="rpe1"></button>
-            <button type="button" data-value="rpe2" aria-pressed="true" data-i18n="rpe2"></button>
-            <button type="button" data-value="rpe3" aria-pressed="false" data-i18n="rpe3"></button>
-            <button type="button" data-value="rpe4" aria-pressed="false" data-i18n="rpe4"></button>
-            <button type="button" data-value="rpe5" aria-pressed="false" data-i18n="rpe5_short"></button>
-          </div>
-          <p class="hint" id="rpe-hint"></p>
-        </div>
         </div>
 
+        <!-- Athlete profile: weight / age / VO2max and sex in one white box -->
+        <p class="step-title" role="heading" aria-level="2" data-i18n="step2"></p>
+        <div class="seg profile-box">
         <div class="row">
           <div class="field">
             <label class="label" for="weight" data-i18n="weight"></label>
@@ -165,6 +158,7 @@
             <button type="button" data-value="male" aria-pressed="true" data-i18n="sex_male"></button>
             <button type="button" data-value="female" aria-pressed="false" data-i18n="sex_female"></button>
           </div>
+        </div>
         </div>
 
         <div class="row">
@@ -298,11 +292,6 @@
           <button type="button" class="link" id="hyp-reset"><span class="icon" data-icon="reset"></span><span data-i18n="hyp_reset"></span></button>
         </div>
         <p class="sub" data-i18n="hyp_intro"></p>
-        <div class="slider" id="hyp-E-box">
-          <div class="slider-head"><label class="label" for="hyp-E" data-i18n="hyp_E"></label><output id="hyp-E-out" for="hyp-E"></output></div>
-          <input type="range" id="hyp-E" data-hyp="E" aria-describedby="hyp-E-hint">
-          <p class="hint" id="hyp-E-hint" data-i18n="hyp_E_hint"></p>
-        </div>
         <div class="slider" id="hyp-runCost-box">
           <div class="slider-head"><label class="label" for="hyp-runCost" data-i18n="hyp_run"></label><output id="hyp-runCost-out" for="hyp-runCost"></output></div>
           <input type="range" id="hyp-runCost" data-hyp="runCost" aria-describedby="hyp-run-hint">
