@@ -35,6 +35,12 @@
           </div>
         </div>
 
+        <!-- F19 – triathlon segments (built by app.js) -->
+        <div class="tri" id="tri-panel" hidden></div>
+
+        <!-- Single sport: effort measure, target time and measure fields in one white box.
+             (For a triathlon, app.js moves the target-time row under the triathlon block.) -->
+        <div class="seg effort-box" id="effort-box">
         <!-- R2 – how the effort is measured (options depend on the sport) -->
         <div class="field" id="method-field">
           <span class="label" id="method-label" data-i18n="method"></span>
@@ -47,10 +53,7 @@
           </div>
         </div>
 
-        <!-- F19 – triathlon segments (built by app.js) -->
-        <div class="tri" id="tri-panel" hidden></div>
-
-        <div class="row">
+        <div class="row" id="time-row">
           <div class="field span-2">
             <label class="label" for="hours" data-i18n="duration"></label>
             <div class="duo">
@@ -137,6 +140,7 @@
             <button type="button" data-value="rpe5" aria-pressed="false" data-i18n="rpe5_short"></button>
           </div>
           <p class="hint" id="rpe-hint"></p>
+        </div>
         </div>
 
         <div class="row">

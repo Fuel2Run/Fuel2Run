@@ -505,9 +505,38 @@ input[type="range"] { width: 100%; margin: 6px 0 2px; accent-color: var(--green)
    ========================================================= */
 /* F19 – triathlon segments */
 .tri { margin-top: 8px; display: grid; gap: 8px; }
+.effort-box { margin-top: 10px; }
+.effort-box > .field:first-child { margin-top: 0; }
+.seg-tabs { margin-top: 2px; }
+.seg-tabs button { gap: 0.4em; font-weight: 700; padding: 8px 4px; position: relative; }
+.seg-tabs .icon { width: 1.2em; height: 1.2em; }
+.tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tight);
+  box-shadow: 0 0 0 2px var(--white);
+}
+.seg-tabs button[aria-pressed="true"] .tab-dot { box-shadow: 0 0 0 2px var(--green); }
+.seg-pane { padding-top: 4px; }
+.seg-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--tight-line);
+  border-radius: var(--radius-small);
+  background: var(--tight-soft);
+  color: var(--tight-ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.seg-alert .icon { color: var(--tight); margin-top: 0.1em; }
 .seg {
   margin: 0;
-  padding: 4px 10px 10px;
+  padding: 10px;
   border: 1px solid var(--green-line);
   border-radius: var(--radius-small);
   background: var(--white);

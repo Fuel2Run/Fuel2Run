@@ -382,7 +382,8 @@ const TEXT = {
     seg_swim: 'Natation', seg_bike: 'Vélo', seg_run: 'Course', seg_t1: 'T1', seg_t2: 'T2',
     seg_swim_short: 'Nat.', seg_bike_short: 'Vélo', seg_run_short: 'Cap',
     seg_time: 'Temps',
-    tri_help: 'Ton temps et ta mesure d’effort pour chaque segment. Le chrono visé se calcule tout seul.',
+    tri_help: 'Renseigne chaque sport (Natation, Vélo, Course) : son temps et sa mesure d’effort. Le chrono visé se calcule tout seul.',
+    tri_empty: (v) => `Rien n’est rempli pour : ${v.segs}. Renseigne au moins le temps et la mesure d’effort de chaque sport.`,
     tri_t1: 'T1 (min)', tri_t2: 'T2 (min)',
     tri_trans_help: 'Transitions : effort facile (50 % de VO2max), on ne mange pas.',
     tri_total: (v) => `Total : ${v.dur} = ${v.parts} + ${v.trans} min de transitions.`,
@@ -667,7 +668,8 @@ const TEXT = {
     seg_swim: 'Swim', seg_bike: 'Bike', seg_run: 'Run', seg_t1: 'T1', seg_t2: 'T2',
     seg_swim_short: 'Swim', seg_bike_short: 'Bike', seg_run_short: 'Run',
     seg_time: 'Time',
-    tri_help: 'Your time and effort measure for each segment. The target time is worked out for you.',
+    tri_help: 'Fill in each sport (Swim, Bike, Run): its time and effort measure. The target time is worked out for you.',
+    tri_empty: (v) => `Nothing filled in for: ${v.segs}. Enter at least the time and the effort measure of each sport.`,
     tri_t1: 'T1 (min)', tri_t2: 'T2 (min)',
     tri_trans_help: 'Transitions: easy effort (50 % of VO2max), no eating.',
     tri_total: (v) => `Total: ${v.dur} = ${v.parts} + ${v.trans} min of transitions.`,
@@ -1267,6 +1269,7 @@ const state = {
   plannedTouched: false,
   hyp: { ...HYP_DEFAULT },   // F18 – null = default value
   tri: triDefaults(),        // F19 – effort measure per triathlon segment
+  triTab: 'swim',            // F19 – sport shown in the triathlon block
 };
 let lastResult = null;       // kept to redraw the chart when the window is resized
 let lastInputs = null;
@@ -1418,12 +1421,23 @@ function checkField(id, limitKey, opts, label, errors) {
 // F19 – triathlon segments
 function readTri(errors) {
   const T = RULES.triathlon;
-  const tri = { t1: 0, t2: 0, hrMax: null, hrRest: null };
+  const tri = { t1: 0, t2: 0, hrMax: null, hrRest: null, errSeg: null };
   TRI_SEGMENTS.forEach((seg) => { tri[seg] = { method: state.tri[seg].method, rpe: state.tri[seg].rpe }; });
+
+  // Alert: a sport with nothing filled in
+  const empty = TRI_SEGMENTS.filter(triSegmentEmpty);
+  if (empty.length) {
+    errors.push(t('tri_empty', { segs: empty.map((s) => t('seg_' + s)).join(', ') }));
+    tri.errSeg = empty[0];
+    return tri;
+  }
+
   Object.keys(TRI_FIELDS).forEach((id) => {
     const f = TRI_FIELDS[id];
     const label = f.seg ? `${t('seg_' + f.seg)} – ${t(f.label)}` : t(f.label);
+    const before = errors.length;
     let value = checkField(id, f.limit, { unused: triFieldUnused(id), optional: f.optional, zero: f.zero }, label, errors);
+    if (errors.length > before && f.seg && !tri.errSeg) tri.errSeg = f.seg;
     if (value === null && (f.key === 'dplus' || f.key === 'bikeDplus')) value = 0;
     if (f.seg) tri[f.seg][f.key] = value;
     else tri[f.key] = value;
@@ -1433,7 +1447,12 @@ function readTri(errors) {
   TRI_SEGMENTS.forEach((seg) => {
     const s = tri[seg];
     s.hours = s.h + s.m / 60;
-    const fail = (msg, id) => { if (!errors.length) { errors.push(msg); $(id).setAttribute('aria-invalid', 'true'); } };
+    const fail = (msg, id) => {
+      if (errors.length) return;
+      errors.push(msg);
+      $(id).setAttribute('aria-invalid', 'true');
+      tri.errSeg = seg;
+    };
     if (s.h * 60 + s.m < T.minSegmentMinutes) {
       fail(t('err_seg_duration', { seg: t('seg_' + seg), min: T.minSegmentMinutes }), `t-${seg}-m`);
     } else if (s.method === 'pace') {
@@ -1621,10 +1640,21 @@ function syncPlanned() {
 }
 
 // R2 – effort methods offered for the sport, the matching panel, and live hints
+let soloTime = null;
 function syncMethod() {
   const tri = state.sport === 'triathlon';
-  $('method-field').hidden = tri;
+  $('effort-box').hidden = tri;
   $('tri-panel').hidden = !tri;
+  // Target-time row: inside the white box for a single sport, under the triathlon block otherwise
+  // The triathlon total overwrites the chrono: keep the single-sport one and give it back on return
+  if (tri && $('time-row').parentElement === $('effort-box')) {
+    soloTime = { h: $('hours').value, m: $('minutes').value };
+    $('effort-box').before($('time-row'));
+  }
+  if (!tri && $('time-row').parentElement !== $('effort-box')) {
+    $('method-field').after($('time-row'));
+    if (soloTime) { $('hours').value = soloTime.h; $('minutes').value = soloTime.m; }
+  }
   $('hours').readOnly = tri;
   $('minutes').readOnly = tri;
   if (tri) {
@@ -1721,19 +1751,24 @@ function buildTriPanel() {
       </div></div>`;
   const css = `<div class="field span-2"><label class="label" for="t-swim-cssMin" data-i18n="css"></label>
       <div class="duo">${input('t-swim-cssMin')}<span class="unit">min</span>${input('t-swim-cssSec', 'data-i18n-label="seconds_label"')}<span class="unit">s</span></div></div>`;
-  const seg = (key, iconName, metrics) => `
-    <fieldset class="seg" data-seg="${key}">
-      <legend>${icon(iconName)}<span data-i18n="seg_${key}"></span></legend>
+  const seg = (key, metrics) => `
+    <div class="seg-pane" data-seg="${key}" role="tabpanel" hidden>
       <div class="seg-top">${time(key)}${methods(key)}</div>
       ${metrics}${hr(key)}${rpe(key)}
       <p class="hint seg-hint" id="t-${key}-hint"></p>
-    </fieldset>`;
+    </div>`;
+  const tab = (key, iconName) => `<button type="button" role="tab" data-value="${key}" aria-pressed="false">
+      ${icon(iconName)}<span data-i18n="seg_${key}"></span><span class="tab-dot" hidden></span></button>`;
 
   $('tri-panel').innerHTML = `
     <p class="hint" data-i18n="tri_help"></p>
-    ${seg('swim', 'swimming', panel('swim', 'swim', field('t-swim-dist') + css))}
-    ${seg('bike', 'cycling', panel('bike', 'power', field('t-bike-dist') + field('t-bike-dplus')))}
-    ${seg('run', 'running', panel('run', 'pace', field('t-run-dist') + field('t-run-dplus')))}
+    <div class="seg">
+      <div class="pill-toggle seg-tabs" data-tri-tab role="tablist">${tab('swim', 'swimming')}${tab('bike', 'cycling')}${tab('run', 'running')}</div>
+      ${seg('swim', panel('swim', 'swim', field('t-swim-dist') + css))}
+      ${seg('bike', panel('bike', 'power', field('t-bike-dist') + field('t-bike-dplus')))}
+      ${seg('run', panel('run', 'pace', field('t-run-dist') + field('t-run-dplus')))}
+      <p class="seg-alert" id="tri-alert" role="alert" hidden></p>
+    </div>
     <div class="tri-trans">${field('t-t1')}${field('t-t2')}</div>
     <div class="tri-trans" id="t-hr-opts" hidden>${field('t-hrMax')}${field('t-hrRest')}</div>
     <p class="hint" data-i18n="tri_trans_help"></p>
@@ -1745,9 +1780,31 @@ function triSegHours(seg) {
   return (fieldNumber(`t-${seg}-h`) || 0) + (fieldNumber(`t-${seg}-m`) || 0) / 60;
 }
 
+// F19 – a sport where nothing is filled in: no time and none of its measure fields
+function triSegmentEmpty(seg) {
+  return Object.keys(TRI_FIELDS).every((id) => {
+    const f = TRI_FIELDS[id];
+    if (f.seg !== seg || f.optional || (f.method && f.method !== state.tri[seg].method)) return true;
+    const v = fieldNumber(id);
+    return !Number.isFinite(v) || v === 0;
+  });
+}
+
 function syncTri() {
   const T = RULES.triathlon;
   const ok = (x) => Number.isFinite(x) && x > 0;
+
+  // Tabs: one sport shown at a time; orange dot + alert for sports with nothing filled in
+  const empty = TRI_SEGMENTS.filter(triSegmentEmpty);
+  document.querySelectorAll('#tri-panel [data-tri-tab] button').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.value === state.triTab));
+    b.querySelector('.tab-dot').hidden = !empty.includes(b.dataset.value);
+  });
+  document.querySelectorAll('#tri-panel .seg-pane').forEach((p) => { p.hidden = p.dataset.seg !== state.triTab; });
+  $('tri-alert').hidden = !empty.length;
+  $('tri-alert').innerHTML = empty.length
+    ? `${icon('tight')}<span>${t('tri_empty', { segs: empty.map((s) => t('seg_' + s)).join(', ') })}</span>` : '';
+
   document.querySelectorAll('#tri-panel [data-tri]').forEach((g) => {
     g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === state.tri[g.dataset.tri].method)));
   });
@@ -2778,6 +2835,11 @@ function showMessage(text) {
 function run() {
   const { errors, inp } = readInputs();
   if (errors.length) {
+    // Triathlon: show the sport that has the problem
+    if (inp.tri && inp.tri.errSeg && inp.tri.errSeg !== state.triTab) {
+      state.triTab = inp.tri.errSeg;
+      syncTri();
+    }
     showMessage(errors[0]);
     $('results').hidden = true;
     $('welcome').hidden = state.calculated;
@@ -2909,6 +2971,13 @@ function setupToggles() {
 
   // F19 – triathlon: method and perceived effort per segment
   $('tri-panel').addEventListener('click', (e) => {
+    const tabBtn = e.target.closest('[data-tri-tab] button');
+    if (tabBtn) {
+      state.triTab = tabBtn.dataset.value;
+      syncTri();
+      save();
+      return;
+    }
     const btn = e.target.closest('button[data-value]');
     const group = btn && btn.closest('[data-tri], [data-tri-rpe]');
     if (!group) return;
