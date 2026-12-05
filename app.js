@@ -318,6 +318,7 @@ const TEXT = {
     step1: '1. Ta course : effort, chrono et distance',
     step1_tri: '1. Ta course : chaque sport',
     step2: '2. Ton profil',
+    step3: '3. Ta stratégie glucides',
     power: 'Puissance (W)',
     reset_all: 'Effacer mes valeurs',
     sum_power: (v) => `${v.km} km${v.dplus} (${v.kmh} km/h, ≈ ${v.w} W, ${v.wkg} W/kg)`,
@@ -596,6 +597,7 @@ const TEXT = {
     step1: '1. Your race: effort, time and distance',
     step1_tri: '1. Your race: each sport',
     step2: '2. Your profile',
+    step3: '3. Your carb strategy',
     power: 'Power (W)',
     reset_all: 'Clear my values',
     sum_power: (v) => `${v.km} km${v.dplus} (${v.kmh} km/h, ≈ ${v.w} W, ${v.wkg} W/kg)`,
@@ -1704,7 +1706,11 @@ function buildTriPanel() {
   const input = (id, extra = '') => {
     const f = TRI_FIELDS[id];
     const [min, max] = RULES.limits[f.limit];
-    const step = f.key === 'distance' ? '0.1' : f.key === 'swimDist' ? '100' : f.key === 'm' ? '5' : '1';
+    // km fields: text input so both "21,1" and "21.1" are accepted (read by fieldNumber / checkField)
+    if (f.key === 'distance' || f.key === 'bikeDist') {
+      return `<input id="${id}" class="decimal" type="text" inputmode="decimal" autocomplete="off" value="${f.def}" ${extra}>`;
+    }
+    const step = f.key === 'swimDist' ? '100' : f.key === 'm' ? '5' : '1';
     return `<input id="${id}" type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${f.def}" ${extra}>`;
   };
   const field = (id, cls = '') => `<div class="field ${cls}"><label class="label" for="${id}" data-i18n="${TRI_FIELDS[id].label}"></label>${input(id)}</div>`;
