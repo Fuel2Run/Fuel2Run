@@ -165,6 +165,7 @@ const RULES = {
     segHours: [0, 24], segMinutes: [0, 59], transition: [0, 60],
     sweatWeight: [30, 200], sweatDrank: [0, 5000], sweatMin: [20, 300],
     productGrams: [5, 120],
+    linkMinutes: [10, 48 * 60 + 59], // F23 – session duration received by link
   },
   minDurationMinutes: 10,
 };
@@ -442,6 +443,11 @@ const TEXT = {
     plans_opened: (v) => `Plan « ${v.name} » ouvert.`,
     plans_deleted: (v) => `Plan « ${v.name} » supprimé.`,
     plans_error: 'Impossible d’enregistrer : le stockage est bloqué par le navigateur.',
+    // F23 – session received from Train2Run or Dress2Run
+    link_from_train: 'Séance reprise de Train2Run', link_from_dress: 'Repris de Dress2Run', link_undo: 'Annuler',
+    link_undone: 'Valeurs d’avant remises.',
+    link_type: { E: 'Footing', L: 'Sortie longue', T: 'Tempo', X: 'Session X', RP: 'Allure course', race: 'Course' },
+    link_at: (v) => `${v.h} h${v.m ? ' ' + v.m : ''}`,
     r5_offset: (v) => ` ${v.pts} points (${v.why})`,
     why_sex: 'femme', why_hyp: 'hypothèse',
     r5_sex_ref: (v) => ` Femmes : ${v.pts} points (plus de graisses brûlées à même intensité).`,
@@ -721,6 +727,11 @@ const TEXT = {
     plans_opened: (v) => `Plan “${v.name}” opened.`,
     plans_deleted: (v) => `Plan “${v.name}” deleted.`,
     plans_error: 'Could not save: storage is blocked by the browser.',
+    // F23 – session received from Train2Run or Dress2Run
+    link_from_train: 'Session from Train2Run', link_from_dress: 'From Dress2Run', link_undo: 'Undo',
+    link_undone: 'Previous values restored.',
+    link_type: { E: 'Easy run', L: 'Long Run', T: 'Tempo', X: 'X-Session', RP: 'Race pace', race: 'Race' },
+    link_at: (v) => `${v.h}:${v.m || '00'}`,
     r5_offset: (v) => ` ${v.pts} points (${v.why})`,
     why_sex: 'female', why_hyp: 'hypothesis',
     r5_sex_ref: (v) => ` Women: ${v.pts} points (more fat burned at the same intensity).`,
@@ -3043,10 +3054,126 @@ function setupHyp() {
   });
 }
 
+/* ---------- F23 – Session received from Train2Run or Dress2Run ----------
+   The link carries "#src=train&date=…&time=…&type=L&dur=105&km=18.2&temp=6&weight=70&age=42&vo2=55&hrMax=185&lang=fr".
+   Each value is checked with the form limits; an invalid or missing one is skipped. */
+let linkUndo = null; // the inputs before the link was applied
+
+function readLink() {
+  const hash = window.location.hash.slice(1);
+  if (!hash) return null;
+  const p = new URLSearchParams(hash);
+  // Remove it from the address, so a reload applies nothing again
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  const src = p.get('src');
+  return src === 'train' || src === 'dress' ? p : null;
+}
+
+// A number from the link, or null when absent or outside the form limits
+function linkNumber(p, key, limit) {
+  const raw = (p.get(key) || '').trim().replace(',', '.');
+  if (raw === '') return null;
+  const value = Number(raw);
+  const [min, max] = RULES.limits[limit];
+  return Number.isFinite(value) && value >= min && value <= max ? value : null;
+}
+
+function linkSummary(p, dur) {
+  const parts = [];
+  const date = p.get('date');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+    const [y, m, d] = date.split('-').map(Number);
+    const day = new Intl.DateTimeFormat(localeCode(), { weekday: 'long', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d));
+    const time = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(p.get('time') || '');
+    parts.push(day.charAt(0).toUpperCase() + day.slice(1) +
+      (time ? ` · ${t('link_at', { h: Number(time[1]), m: time[2] === '00' ? '' : time[2] })}` : ''));
+  }
+  const type = t('link_type')[p.get('type')];
+  const what = [type, dur ? duration(dur / 60) : ''].filter(Boolean).join(' ');
+  if (what) parts.push(what);
+  const temp = linkNumber(p, 'temp', 'temp');
+  if (temp !== null) parts.push(`${num(temp)} °C`);
+  return parts.join(' · ');
+}
+
+function applyLink(p) {
+  linkUndo = snapshot();
+  if (p.get('lang') === 'fr' || p.get('lang') === 'en') state.lang = p.get('lang');
+  // A run: Train2Run and Dress2Run only send running sessions
+  state.sport = 'running';
+  syncMethod(); // gives back the single-sport chrono if a triathlon was on screen
+  const set = (id, value) => { if (value !== null) $(id).value = String(value); };
+
+  const dur = linkNumber(p, 'dur', 'linkMinutes');
+  if (dur !== null && dur >= RULES.minDurationMinutes) {
+    $('hours').value = String(Math.floor(dur / 60));
+    $('minutes').value = String(Math.round(dur % 60));
+  }
+  const km = linkNumber(p, 'km', 'distance');
+  if (km !== null) {
+    state.method = 'pace';
+    $('distance').value = String(km);
+    // A training session has no known D+: never keep an old one by mistake
+    const dplus = linkNumber(p, 'dplus', 'dplus');
+    $('dplus').value = dplus === null ? '' : String(dplus);
+  }
+  set('temp', linkNumber(p, 'temp', 'temp'));
+  set('weight', linkNumber(p, 'weight', 'weight'));
+  set('age', linkNumber(p, 'age', 'age'));
+  set('vo2max', linkNumber(p, 'vo2', 'vo2max'));
+  set('hrMax', linkNumber(p, 'hrMax', 'hrMax'));
+
+  syncToggleButtons();
+  applyStaticTexts();
+  syncPlanned();
+  run();
+  renderPlans('');
+  const summary = linkSummary(p, dur !== null && dur >= RULES.minDurationMinutes ? dur : null);
+  showLinkBanner(t('link_from_' + p.get('src')) + (summary ? (state.lang === 'fr' ? ' : ' : ': ') + summary : ''));
+}
+
+function showLinkBanner(text) {
+  const box = $('link-banner');
+  box.replaceChildren();
+  document.querySelector('.page').classList.toggle('has-link', Boolean(text));
+  if (!text) { box.hidden = true; return; }
+  const label = document.createElement('span');
+  label.textContent = text;
+  const undo = document.createElement('button');
+  undo.type = 'button';
+  undo.className = 'link-undo';
+  undo.textContent = t('link_undo');
+  undo.addEventListener('click', undoLink);
+  box.append(label, undo);
+  box.hidden = false;
+}
+
+function undoLink() {
+  if (!linkUndo) return;
+  const before = linkUndo;
+  linkUndo = null;
+  applySnapshot(before, false);
+  syncToggleButtons();
+  applyStaticTexts();
+  syncPlanned();
+  if (before.calculated) {
+    run();
+  } else {
+    state.calculated = false;
+    showMessage('');
+    $('results').hidden = true;
+    $('welcome').hidden = false;
+    save();
+  }
+  renderPlans(t('link_undone'));
+  showLinkBanner('');
+}
+
 function init() {
   fillStaticIcons();
   buildTriPanel();
   const wasCalculated = restore();
+  const link = readLink();
   syncToggleButtons();
   applyStaticTexts();
   setupToggles();
@@ -3054,7 +3181,8 @@ function init() {
   setupHyp();
   syncPlanned();
   renderPlans('');
-  if (wasCalculated) run();
+  if (link) applyLink(link);
+  else if (wasCalculated) run();
 }
 
 init();
