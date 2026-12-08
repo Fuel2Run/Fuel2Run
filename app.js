@@ -395,7 +395,11 @@ const TEXT = {
     r10_tri: 'vélo + course',
 
     // V3 – F21 products and feeding schedule
-    fuel_title: 'Tes produits et ton timing',
+    fuel_title: 'Tes produits',
+    shop_title: 'Où les trouver : Maurten chez Deporvillage',
+    shop_gel: 'Gel', shop_bar: 'Barre', shop_drink: 'Boisson de l’effort',
+    shop_units: (v) => `${v.n} unités`,
+    shop_all: 'Voir toute la gamme chez Deporvillage',
     fuel_intro: 'Coche ce que tu utilises et ajuste les glucides par unité (voir l’emballage).',
     p_gel: 'Gels', p_bar: 'Barres', p_drink: 'Boisson d’effort',
     p_gel_one: 'Gel', p_bar_one: 'Barre',
@@ -679,7 +683,11 @@ const TEXT = {
     r10_tri: 'bike + run',
 
     // V3 – F21 products and feeding schedule
-    fuel_title: 'Your products and timing',
+    fuel_title: 'Your products',
+    shop_title: 'Where to buy: Maurten at Deporvillage',
+    shop_gel: 'Gel', shop_bar: 'Bar', shop_drink: 'Sports drink',
+    shop_units: (v) => `${v.n} units`,
+    shop_all: 'See the full range at Deporvillage',
     fuel_intro: 'Tick what you use and adjust the carbs per unit (see the pack).',
     p_gel: 'Gels', p_bar: 'Bars', p_drink: 'Sports drink',
     p_gel_one: 'Gel', p_bar_one: 'Bar',
@@ -784,6 +792,7 @@ const ICON_PATHS = {
   save:      '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
   trash:     '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   open:      '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  arrow:     '<path d="M9 6l6 6-6 6"/>',
 };
 
 function icon(name, extraClass) {
@@ -1289,6 +1298,43 @@ const TRI_FIELDS = {
 const SWEAT_FIELDS = { sweatBefore: 'sweatWeight', sweatAfter: 'sweatWeight', sweatDrank: 'sweatDrank', sweatMin: 'sweatMin', sweatTemp: 'temp' };
 // F21 – products
 const PRODUCTS = ['gel', 'bar', 'drink'];
+
+// F24 – Where to buy: Maurten references at Deporvillage (same idea as Dress2Run's Fusion cards).
+//   A fixed list (the shop has no public catalogue the app can read, and the app works offline):
+//   no prices here (they change), the product page shows them. Photos need internet; without it, only the names.
+const SHOP = {
+  brand: 'https://www.deporvillage.fr/maurten',
+  img: 'https://cdn.deporvillage.com/cdn-cgi/image/h=300,w=240,dpr=1,f=auto,q=75,fit=contain,background=white/product-vertical/',
+  items: {
+    gel: {
+      range: 'https://www.deporvillage.fr/gel-energetique:maurten',
+      products: [
+        { name: 'Gel 100', n: 12, url: 'https://www.deporvillage.fr/maurten-energy-gel-100-40g-12-unites', img: 'MAU-12002_0001.jpg' },
+        { name: 'Gel 100 CAF', n: 12, url: 'https://www.deporvillage.fr/gel-energetique-maurten-energy-gel-100-12-unites', img: 'MAU-13002_0001.jpg' },
+        { name: 'Gel 160', n: 12, url: 'https://www.deporvillage.fr/gel-energetique-maurten-box-gel160-12x65g-saveur-neutre', img: 'MAU-12103-U_0001.jpg' },
+        { name: 'GelMix 480', n: 6, url: 'https://www.deporvillage.fr/gelmix-maurten-480-boite-de-6-unites', img: 'MAU-17002-C-U_001.jpg' },
+      ],
+    },
+    bar: {
+      range: 'https://www.deporvillage.fr/barres-alimentaires:maurten',
+      products: [
+        { name: 'Solid 160', n: 12, url: 'https://www.deporvillage.fr/barre-energetique-maurten-solid-160-55g-12-unites', img: 'MAU-14108-U_100.jpg' },
+        { name: 'Solid C 160', n: 12, url: 'https://www.deporvillage.fr/barre-energetique-maurten-solid-c-160-55-g-12-unites-101820', img: 'MAU-142051-U_100.jpg' },
+        { name: 'Solid Mix 160', n: 12, url: 'https://www.deporvillage.fr/barre-energetique-maurten-solid-160-mix-55g-12-unites-102001', img: 'MAU-14304-U_100.jpg' },
+      ],
+    },
+    drink: {
+      range: 'https://www.deporvillage.fr/boissons:maurten',
+      products: [
+        { name: 'Drink Mix 160', n: 18, url: 'https://www.deporvillage.fr/maurten-drink-mix-160-40g-18-unites', img: 'MAU-10102_0001.jpg' },
+        { name: 'Drink Mix 320', n: 14, url: 'https://www.deporvillage.fr/maurten-drink-mix-320-80g-14-unites', img: 'MAU-10202_0001.jpg' },
+        { name: 'Drink Mix 320 CAF', n: 14, url: 'https://www.deporvillage.fr/maurten-drink-mix-320-caf100-14-unites', img: 'MAU-10402_0001.jpg' },
+      ],
+    },
+  },
+};
+const SHOP_ICON = { gel: 'gel', bar: 'bar', drink: 'bottle' };
+let shopOpen = null; // the card whose products are shown (one at a time)
 const PLANS_KEY = 'fuel2run.plans';
 
 const $ = (id) => document.getElementById(id);
@@ -1358,6 +1404,40 @@ function applyStaticTexts() {
   });
   document.querySelectorAll('[data-i18n-label]').forEach((el) => {
     el.setAttribute('aria-label', t(el.dataset.i18nLabel));
+  });
+  renderShop();
+}
+
+/* ---------- F24 – Where to buy (Maurten at Deporvillage) ---------- */
+// Three cards (gel, bar, sports drink). Tapping one opens its products under it, with a
+// link to the whole range; tapping it again closes it. Links open in a new tab.
+function renderShop() {
+  const ext = (href, cls, inner) => `<a class="${cls}" href="${href}" target="_blank" rel="noopener">${inner}</a>`;
+  $('shop').innerHTML = PRODUCTS.map((k) => {
+    const item = SHOP.items[k];
+    const open = shopOpen === k;
+    const products = item.products.map((p) => ext(p.url, 'shop-item',
+      `<img class="shop-img" src="${SHOP.img}${p.img}" alt="" loading="lazy" onerror="this.remove()">`
+      + `<span class="shop-name">Maurten ${p.name}</span><span class="shop-units">${t('shop_units', { n: p.n })}</span>`)).join('');
+    return `<div class="shop-card">
+      <button type="button" class="shop-head" data-shop="${k}" aria-expanded="${open}" aria-controls="shop-${k}">
+        ${icon(SHOP_ICON[k], 'shop-icon')}<span class="shop-label">${t('shop_' + k)}</span>${icon('arrow', 'shop-arrow')}
+      </button>
+      <div class="shop-panel" id="shop-${k}"${open ? '' : ' hidden'}>
+        <div class="shop-grid">${products}</div>
+        ${ext(item.range, 'shop-all', `<span>${t('shop_all')}</span>${icon('open')}`)}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function setupShop() {
+  $('shop').addEventListener('click', (e) => {
+    const head = e.target.closest('.shop-head');
+    if (!head) return;
+    shopOpen = shopOpen === head.dataset.shop ? null : head.dataset.shop;
+    renderShop();
+    $('shop').querySelector(`[data-shop="${head.dataset.shop}"]`).focus();
   });
 }
 
@@ -3179,6 +3259,7 @@ function init() {
   setupToggles();
   setupInputs();
   setupHyp();
+  setupShop();
   syncPlanned();
   renderPlans('');
   if (link) applyLink(link);
