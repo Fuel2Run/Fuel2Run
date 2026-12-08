@@ -709,8 +709,32 @@ input[type="text"]:focus { outline: none; border-color: var(--green); box-shadow
   background: var(--page);
   min-width: 0;
 }
-.check { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 0.88rem; cursor: pointer; }
-.check input { width: 1.05em; height: 1.05em; accent-color: var(--green); margin: 0; }
+/* F24 – each product is a clickable card: tick box (use it) · name · › arrow (opens the products) */
+.product { cursor: pointer; transition: border-color 0.15s; }
+.product:hover { border-color: var(--green-line); }
+.product.is-open { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); background: var(--white); }
+.product-top { display: flex; align-items: center; gap: 8px; }
+.product-top input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 20px; margin: 0; accent-color: var(--green); cursor: pointer; }
+.product-name { flex: 1; min-width: 0; font-weight: 700; font-size: 0.88rem; }
+.shop-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: -4px -6px -4px 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.shop-btn .icon { transition: transform 0.15s; }
+.product.is-open .shop-btn { color: var(--green); }
+.product.is-open .shop-btn .icon { transform: rotate(90deg); }
+.grams input { cursor: text; }
 .grams { display: flex; align-items: center; gap: 5px; }
 .grams input { flex: 0 0 58px; width: 58px; padding: 5px 7px; font-size: 0.92rem; }
 .grams .unit { font-size: 0.74rem; line-height: 1.2; }
@@ -742,41 +766,26 @@ input[type="text"]:focus { outline: none; border-color: var(--green); box-shadow
 .schedule td:nth-child(2), .schedule th:nth-child(2) { text-align: left; }
 .schedule-wrap { max-height: 380px; overflow-y: auto; }
 
-/* F24 – Where to buy: three cards (like Dress2Run's Fusion cards) */
+/* F24 – the open card's Maurten products, in one panel under the row of cards (like Dress2Run's Fusion products) */
+.shop-panel {
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--white);
+  border: 1px solid var(--green);
+  border-radius: var(--radius-small);
+}
 .shop-title {
-  margin: 14px 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.6px;
   color: var(--muted);
 }
-.shop { display: grid; gap: 8px; }
-.shop-card {
-  background: var(--white);
-  border: 1px solid var(--green-line);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-.shop-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: none;
-  background: transparent;
-  font: inherit;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-.shop-head:hover { background: var(--green-soft); }
-.shop-icon { width: 1.3em; height: 1.3em; color: var(--green); }
-.shop-label { flex: 1; min-width: 0; font-size: 1rem; font-weight: 600; }
-.shop-arrow { color: var(--muted); transition: transform 0.15s; }
-.shop-head[aria-expanded="true"] .shop-arrow { transform: rotate(90deg); color: var(--green); }
-.shop-panel { border-top: 1px solid var(--line); padding: 10px; }
+.shop-title .icon { color: var(--green); }
 .shop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 @media (min-width: 600px) { .shop-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .shop-item {
@@ -808,7 +817,11 @@ input[type="text"]:focus { outline: none; border-color: var(--green); box-shadow
 
 @media (max-width: 420px) {
   .products { grid-template-columns: 1fr; }
-  .product { flex-direction: row; align-items: center; justify-content: space-between; }
+  /* one card per line: tick box · name · grams · › at the far right */
+  .product { flex-direction: row; align-items: center; gap: 8px; }
+  .product-top { display: contents; }
+  .product .grams { order: 1; }
+  .product .shop-btn { order: 2; margin: 0 -4px 0 0; }
   .seg-top { grid-template-columns: 1fr; }
 }
 
@@ -891,7 +904,7 @@ input[type="text"]:focus { outline: none; border-color: var(--green); box-shadow
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { background: #fff; min-height: 0; }
   .schedule-wrap { max-height: none; overflow: visible; }
-  .hero, #message, .welcome, #hyp, .how, .whatif, .print-btn, .credit, .products, .fuel > .sub, .shop, .shop-title,
+  .hero, #message, .welcome, #hyp, .how, .whatif, .print-btn, .credit, .products, .fuel > .sub, .shop-panel,
   .chart-tip, .chart .cross, .chart .cross-dot { display: none !important; }
   .page, main.wrap, .results { display: block; max-width: none; padding: 0; margin: 0; }
   .card { margin: 0 0 10px !important; break-inside: avoid; }

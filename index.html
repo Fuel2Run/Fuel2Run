@@ -256,24 +256,37 @@
           <h2><span class="icon" data-icon="gel"></span><span data-i18n="fuel_title"></span></h2>
         </div>
         <p class="sub" data-i18n="fuel_intro"></p>
-        <div class="products">
-          <div class="product">
-            <label class="check"><input type="checkbox" id="use-gel" checked><span data-i18n="p_gel"></span></label>
+        <!-- F21 + F24 – product cards: the tick box = use it or not; the grams field = carbs per unit;
+             a click anywhere else on the card (or on the › arrow) opens the Maurten products under the row -->
+        <div class="products" id="products">
+          <div class="product" data-shop="gel">
+            <div class="product-top">
+              <input type="checkbox" id="use-gel" checked data-i18n-label="p_gel_use">
+              <span class="product-name" data-i18n="p_gel"></span>
+              <button type="button" class="shop-btn" data-shop="gel" aria-expanded="false" aria-controls="shop-panel" data-i18n-label="shop_open_gel"><span class="icon" data-icon="arrow"></span></button>
+            </div>
             <span class="grams"><input id="p-gel" type="number" inputmode="numeric" min="5" max="120" step="1" value="25" data-i18n-label="p_gel_g"><span class="unit" data-i18n="p_per_unit"></span></span>
           </div>
-          <div class="product">
-            <label class="check"><input type="checkbox" id="use-bar" checked><span data-i18n="p_bar"></span></label>
+          <div class="product" data-shop="bar">
+            <div class="product-top">
+              <input type="checkbox" id="use-bar" checked data-i18n-label="p_bar_use">
+              <span class="product-name" data-i18n="p_bar"></span>
+              <button type="button" class="shop-btn" data-shop="bar" aria-expanded="false" aria-controls="shop-panel" data-i18n-label="shop_open_bar"><span class="icon" data-icon="arrow"></span></button>
+            </div>
             <span class="grams"><input id="p-bar" type="number" inputmode="numeric" min="5" max="120" step="1" value="25" data-i18n-label="p_bar_g"><span class="unit" data-i18n="p_per_unit"></span></span>
           </div>
-          <div class="product">
-            <label class="check"><input type="checkbox" id="use-drink" checked><span data-i18n="p_drink"></span></label>
+          <div class="product" data-shop="drink">
+            <div class="product-top">
+              <input type="checkbox" id="use-drink" checked data-i18n-label="p_drink_use">
+              <span class="product-name" data-i18n="p_drink"></span>
+              <button type="button" class="shop-btn" data-shop="drink" aria-expanded="false" aria-controls="shop-panel" data-i18n-label="shop_open_drink"><span class="icon" data-icon="arrow"></span></button>
+            </div>
             <span class="grams"><input id="p-drink" type="number" inputmode="numeric" min="5" max="120" step="1" value="30" data-i18n-label="p_drink_g"><span class="unit" data-i18n="p_per_bottle"></span></span>
           </div>
         </div>
+        <!-- F24 – the Maurten products at Deporvillage of the open card (built by app.js) -->
+        <div class="shop-panel" id="shop-panel" hidden></div>
         <div id="fuel-out"></div>
-        <!-- F24 – where to buy: Maurten at Deporvillage (cards built by app.js) -->
-        <h3 class="shop-title" data-i18n="shop_title"></h3>
-        <div class="shop" id="shop"></div>
       </section>
 
       <!-- F11 chart + F13 what-if + timeline table -->

@@ -396,11 +396,12 @@ const TEXT = {
 
     // V3 – F21 products and feeding schedule
     fuel_title: 'Tes produits',
-    shop_title: 'Où les trouver : Maurten chez Deporvillage',
-    shop_gel: 'Gel', shop_bar: 'Barre', shop_drink: 'Boisson de l’effort',
+    shop_title: (v) => ({ gel: 'Gels', bar: 'Barres', drink: 'Boissons d’effort' }[v.k] + ' Maurten chez Deporvillage'),
+    shop_open_gel: 'Voir les gels Maurten', shop_open_bar: 'Voir les barres Maurten', shop_open_drink: 'Voir les boissons d’effort Maurten',
+    p_gel_use: 'J’utilise des gels', p_bar_use: 'J’utilise des barres', p_drink_use: 'J’utilise une boisson d’effort',
     shop_units: (v) => `${v.n} unités`,
     shop_all: 'Voir toute la gamme chez Deporvillage',
-    fuel_intro: 'Coche ce que tu utilises et ajuste les glucides par unité (voir l’emballage).',
+    fuel_intro: 'Coche ce que tu utilises, ajuste les glucides par unité (voir l’emballage) et touche une carte pour voir les produits Maurten.',
     p_gel: 'Gels', p_bar: 'Barres', p_drink: 'Boisson d’effort',
     p_gel_one: 'Gel', p_bar_one: 'Barre',
     p_per_unit: 'g / unité', p_per_bottle: 'g / 500 ml',
@@ -684,11 +685,12 @@ const TEXT = {
 
     // V3 – F21 products and feeding schedule
     fuel_title: 'Your products',
-    shop_title: 'Where to buy: Maurten at Deporvillage',
-    shop_gel: 'Gel', shop_bar: 'Bar', shop_drink: 'Sports drink',
+    shop_title: (v) => 'Maurten ' + { gel: 'gels', bar: 'bars', drink: 'sports drinks' }[v.k] + ' at Deporvillage',
+    shop_open_gel: 'See Maurten gels', shop_open_bar: 'See Maurten bars', shop_open_drink: 'See Maurten sports drinks',
+    p_gel_use: 'I use gels', p_bar_use: 'I use bars', p_drink_use: 'I use a sports drink',
     shop_units: (v) => `${v.n} units`,
     shop_all: 'See the full range at Deporvillage',
-    fuel_intro: 'Tick what you use and adjust the carbs per unit (see the pack).',
+    fuel_intro: 'Tick what you use, adjust the carbs per unit (see the pack) and tap a card to see the Maurten products.',
     p_gel: 'Gels', p_bar: 'Bars', p_drink: 'Sports drink',
     p_gel_one: 'Gel', p_bar_one: 'Bar',
     p_per_unit: 'g / unit', p_per_bottle: 'g / 500 ml',
@@ -1333,7 +1335,7 @@ const SHOP = {
     },
   },
 };
-const SHOP_ICON = { gel: 'gel', bar: 'bar', drink: 'bottle' };
+const SHOP_ICON = { gel: 'gel', bar: 'bar', drink: 'bottle' }; // icon in the open panel's title
 let shopOpen = null; // the card whose products are shown (one at a time)
 const PLANS_KEY = 'fuel2run.plans';
 
@@ -1409,35 +1411,35 @@ function applyStaticTexts() {
 }
 
 /* ---------- F24 – Where to buy (Maurten at Deporvillage) ---------- */
-// Three cards (gel, bar, sports drink). Tapping one opens its products under it, with a
-// link to the whole range; tapping it again closes it. Links open in a new tab.
+// The three product cards (gel, bar, sports drink) open their Maurten products in one panel
+// under the row, with a link to the whole range; the open card has a green outline.
+// Tapping it again closes it. Links open in a new tab.
 function renderShop() {
+  document.querySelectorAll('#products .product').forEach((card) => {
+    const open = shopOpen === card.dataset.shop;
+    card.classList.toggle('is-open', open);
+    card.querySelector('.shop-btn').setAttribute('aria-expanded', String(open));
+  });
+  const panel = $('shop-panel');
+  panel.hidden = !shopOpen;
+  if (!shopOpen) { panel.innerHTML = ''; return; }
+  const item = SHOP.items[shopOpen];
   const ext = (href, cls, inner) => `<a class="${cls}" href="${href}" target="_blank" rel="noopener">${inner}</a>`;
-  $('shop').innerHTML = PRODUCTS.map((k) => {
-    const item = SHOP.items[k];
-    const open = shopOpen === k;
-    const products = item.products.map((p) => ext(p.url, 'shop-item',
-      `<img class="shop-img" src="${SHOP.img}${p.img}" alt="" loading="lazy" onerror="this.remove()">`
-      + `<span class="shop-name">Maurten ${p.name}</span><span class="shop-units">${t('shop_units', { n: p.n })}</span>`)).join('');
-    return `<div class="shop-card">
-      <button type="button" class="shop-head" data-shop="${k}" aria-expanded="${open}" aria-controls="shop-${k}">
-        ${icon(SHOP_ICON[k], 'shop-icon')}<span class="shop-label">${t('shop_' + k)}</span>${icon('arrow', 'shop-arrow')}
-      </button>
-      <div class="shop-panel" id="shop-${k}"${open ? '' : ' hidden'}>
-        <div class="shop-grid">${products}</div>
-        ${ext(item.range, 'shop-all', `<span>${t('shop_all')}</span>${icon('open')}`)}
-      </div>
-    </div>`;
-  }).join('');
+  const products = item.products.map((p) => ext(p.url, 'shop-item',
+    `<img class="shop-img" src="${SHOP.img}${p.img}" alt="" loading="lazy" onerror="this.remove()">`
+    + `<span class="shop-name">Maurten ${p.name}</span><span class="shop-units">${t('shop_units', { n: p.n })}</span>`)).join('');
+  panel.innerHTML = `<h3 class="shop-title">${icon(SHOP_ICON[shopOpen])}<span>${t('shop_title', { k: shopOpen })}</span></h3>
+    <div class="shop-grid">${products}</div>
+    ${ext(item.range, 'shop-all', `<span>${t('shop_all')}</span>${icon('open')}`)}`;
 }
 
 function setupShop() {
-  $('shop').addEventListener('click', (e) => {
-    const head = e.target.closest('.shop-head');
-    if (!head) return;
-    shopOpen = shopOpen === head.dataset.shop ? null : head.dataset.shop;
+  // A click anywhere on a card opens/closes its products, except on the tick box and the grams field
+  $('products').addEventListener('click', (e) => {
+    const card = e.target.closest('.product');
+    if (!card || e.target.closest('input, .unit')) return;
+    shopOpen = shopOpen === card.dataset.shop ? null : card.dataset.shop;
     renderShop();
-    $('shop').querySelector(`[data-shop="${head.dataset.shop}"]`).focus();
   });
 }
 
